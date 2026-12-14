@@ -18,7 +18,10 @@ PINK = '#ff0a8a'
 
 def local_time(value):
     try:
-        return datetime.fromisoformat(value).astimezone(UK).strftime('%d %b %Y %H:%M %Z')
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None:
+            return 'Unavailable'
+        return stamp.astimezone(UK).strftime('%d %b %Y %H:%M %Z')
     except (TypeError, ValueError):
         return 'Unavailable'
 
@@ -72,7 +75,6 @@ def open_dashboard(parent, data_dir=None):
                 def rank(i):
                     raw = tree.set(i,col).replace(',','')
                     return (0,int(raw)) if raw.isdecimal() else (1,raw.casefold())
-                descending = tree.heading(col,'command') != ''
                 ordered = sorted(tree.get_children(),key=rank,reverse=sort_dirs.get(col,False))
                 for position,item in enumerate(ordered): tree.move(item,'',position)
                 sort_dirs[col] = not sort_dirs.get(col,False)
@@ -101,7 +103,12 @@ def open_dashboard(parent, data_dir=None):
     def show(name):
         for pane in pages.values(): pane.pack_forget()
         pages[name].pack(fill='both',expand=True)
-    for name in names: button(nav,name,lambda n=name:show(n))
+    # Keep Settings (and the key field it exposes) reachable at minimum width.
+    for group in (names[:4], names[4:]):
+        strip = tk.Frame(nav, bg=BG)
+        strip.pack(fill='x')
+        for name in group:
+            button(strip, name, lambda n=name:show(n))
     label(pages['Overview'],'Monitor public uploads, search UK-targeted results and run independent timing experiments.').pack(anchor='w',pady=8)
     label(pages['Overview'],'API results stay in memory. No publishing, scraping, derived metrics or historical API statistics.').pack(anchor='w')
 
@@ -164,7 +171,15 @@ def open_dashboard(parent, data_dir=None):
             else:
                 root.timing_lab = open_window(root)
         button(row(pages[name]),'OPEN TIMING LAB',timing)
-    label(pages['Audience Analytics'],'Not connected. An API key cannot access private audience geography or retention.').pack(anchor='w',pady=8)
+    audience = pages['Audience Analytics']
+    label(audience, 'Read raw reports for your own channel. An API key cannot access private analytics.',
+          wraplength=650, justify='left').pack(anchor='w', pady=8)
+    label(audience, 'Requires a Google Desktop OAuth client and your consent. No reports or tokens are saved.',
+          wraplength=650, justify='left').pack(anchor='w')
+    def analytics():
+        from .analytics_ui import open_analytics
+        open_analytics(root)
+    button(row(audience), 'OPEN AUDIENCE ANALYTICS', analytics)
 
     messages = queue.Queue()
     budget = Budget(data / 'youtube-request-budget.json')
