@@ -87,6 +87,10 @@ def fetch_videos(key, ids, opener=None):
         raise RuntimeError('YouTube connection or response failed.') from None
     if not isinstance(data, dict) or not isinstance(data.get('items'), list):
         raise RuntimeError('Unexpected YouTube API response.')
+    return parse_video_result(data, ids)
+
+
+def parse_video_result(data, ids):
     found = {}
     for item in data['items']:
         if not isinstance(item, dict) or item.get('id') not in ids:

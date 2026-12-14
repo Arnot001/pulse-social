@@ -224,12 +224,12 @@ def open_tiktok_cleanup() -> None:
 
 def open_youtube_timing() -> None:
     try:
-        from platforms.youtube.ui import open_window
+        from platforms.youtube.dashboard import open_dashboard
         existing = getattr(root, "youtube_timing_window", None)
         if existing is not None and existing.winfo_exists():
             existing.lift()
             return
-        root.youtube_timing_window = open_window(root)
+        root.youtube_timing_window = open_dashboard(root)
     except Exception as exc:
         messagebox.showerror("YouTube Timing Lab", str(exc), parent=root)
 
@@ -661,6 +661,15 @@ platform_card(
     ("CLEANUP", open_tiktok_cleanup),
 )
 
+# YouTube is a compact third platform card, separate from publishing.
+youtube_card = SoftCard(backdrop, "#171323", ACCENT)
+youtube_card.canvas.pack(fill="x", padx=34, pady=(0, 10))
+youtube_row = youtube_card.content
+tk.Label(youtube_row, text="PLATFORM 03   /   YOUTUBE INTELLIGENCE",
+         bg="#171323", fg=TEXT, font=("Segoe UI", 11, "bold")).pack(side="left")
+youtube_action = button(youtube_row, "OPEN YOUTUBE", open_youtube_timing)
+youtube_action.pack(side="right")
+
 # FOOTER
 spacer = tk.Canvas(backdrop, bg=BG, bd=0, highlightthickness=0, height=0)
 ambient.add_surface(spacer)
@@ -701,10 +710,6 @@ tk.Label(
     bg=BG,
     font=("Segoe UI", 8, "bold"),
 ).pack(side="right")
-
-youtube_button = button(footer, "YOUTUBE TIMING", open_youtube_timing)
-youtube_button.configure(padx=10, pady=1, font=("Segoe UI", 8, "bold"))
-youtube_button.pack(side="right", padx=(0, 12))
 
 licence_button = button(footer, "LICENCE", lambda: open_licence_account(root, close_all))
 licence_button.configure(padx=10, pady=1, font=("Segoe UI", 8, "bold"))
