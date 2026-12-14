@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from platforms.youtube.dashboard import open_dashboard
 from platforms.youtube.monitor import Video
+from platforms.youtube.intelligence import APIError
 
 
 def widgets(root):
@@ -45,6 +46,8 @@ class DashboardTests(unittest.TestCase):
             def __init__(self, key, budget):
                 seen.put(key)
             def resolve(self, target):
+                if target == '@bad-channel':
+                    raise APIError('Unexpected YouTube channels list structure.',item_local=True)
                 return ('Local test channel', 'test-playlist')
             def uploads(self, playlist):
                 return ('x'*11,)
@@ -63,7 +66,7 @@ class DashboardTests(unittest.TestCase):
                 root.update()
             next(w for w in widgets(win) if isinstance(w,tk.Entry) and w['show']=='*').insert(0,'offline-test-key')
             button(win,'Channel Watchlist').invoke()
-            next(w for w in widgets(win) if isinstance(w,tk.Text)).insert('1.0','@test-channel')
+            next(w for w in widgets(win) if isinstance(w,tk.Text)).insert('1.0','@bad-channel\n@test-channel')
             button(win,'SAVE CHANNELS').invoke()
             button(win,'Live Monitor').invoke()
             root.update()
@@ -74,6 +77,15 @@ class DashboardTests(unittest.TestCase):
             values = tree.item(tree.get_children()[0],'values')
             self.assertIn('1,234',values)
             self.assertTrue(any('13:00 BST' in v for v in values))
+            button(win,'Channel Watchlist').invoke()
+            root.update()
+            status = next(w for w in widgets(win) if isinstance(w,ttk.Treeview) and w.winfo_ismapped())
+            self.assertTrue(any('Channel error' in status.item(i,'values') for i in status.get_children()))
+            self.assertTrue(any('Monitoring' in status.item(i,'values') for i in status.get_children()))
+            self.assertIn('fieldbackground',ttk.Style(win).element_options('PulseYT.Treeview.field'))
+            button(win,'Live Monitor').invoke()
+            self.assertTrue(any('1 of 2 channels refreshed' in w.getvar(w['textvariable'])
+                                for w in widgets(win) if isinstance(w,tk.Label) and w['textvariable']))
             button(win,'STOP').invoke()
             self.assertFalse(tree.get_children())
             button(win,'Audience Analytics').invoke()

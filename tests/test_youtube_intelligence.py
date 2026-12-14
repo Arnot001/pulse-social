@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from platforms.youtube.intelligence import APIError, Budget, Client, channel_input, load_watchlist, save_watchlist, quota_wait_ms
+from platforms.youtube.intelligence import APIError, Budget, Client, LIST_KINDS, channel_input, load_watchlist, save_watchlist, quota_wait_ms
 
 
 class Opener:
@@ -29,7 +29,8 @@ class Opener:
             items = [{'id':{'videoId':'b'*11}}]
         assert 'secret' not in request.full_url
         assert request.get_header('X-goog-api-key') == 'secret'
-        return io.BytesIO(json.dumps({'items':items}).encode())
+        assert 'kind,pageInfo(totalResults,resultsPerPage)' in query['fields'][0]
+        return io.BytesIO(json.dumps({'kind':LIST_KINDS[endpoint],'pageInfo':{'totalResults':len(items),'resultsPerPage':len(items)},'items':items}).encode())
 
 
 class IntelligenceTests(unittest.TestCase):
@@ -86,3 +87,23 @@ class IntelligenceTests(unittest.TestCase):
         with self.assertRaisesRegex(APIError,'Scan stopped'):
             c.videos(ids)
         self.assertEqual(len(o.calls),1)
+
+    def test_absent_items_requires_zero_and_valid_envelope(self):
+        c = Client('secret',Budget(self.path/'budget.json'))
+        envelope = {'kind':LIST_KINDS['channels'],'pageInfo':{'totalResults':0,'resultsPerPage':0}}
+        def use(obj):
+            c.opener = type('Fixture',(),{'open':lambda self,request,timeout:io.BytesIO(json.dumps(obj).encode())})()
+        for body in (envelope,{**envelope,'items':[]}):
+            use(body)
+            self.assertIsNone(c.resolve('@Funny'))
+            self.assertEqual(c.diagnostics[-1]['shape'],'confirmed-empty')
+        for body in ({},{**envelope,'items':None},{**envelope,'error':{}},
+            {**envelope,'pageInfo':{'totalResults':True,'resultsPerPage':0}},
+            {**envelope,'pageInfo':{'totalResults':1,'resultsPerPage':0}},
+            {**envelope,'kind':'bad secret @Funny'}):
+            use(body)
+            with self.assertRaises(APIError) as e:
+                c.resolve('@Funny')
+            self.assertTrue(e.exception.item_local)
+            self.assertEqual(c.diagnostics[-1]['channel'],'@Funny')
+            self.assertNotIn('secret',str(c.diagnostics[-1]))

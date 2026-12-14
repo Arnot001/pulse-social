@@ -1,4 +1,5 @@
 """Read-only channel monitoring and discovery. API results stay in memory."""
+from collections import deque
 import json
 import re
 import urllib.error
@@ -12,14 +13,19 @@ from .monitor import VIDEO_ID, NoRedirect, parse_video_result
 
 PACIFIC = ZoneInfo('America/Los_Angeles')
 CHANNEL = re.compile(r'UC[A-Za-z0-9_-]{22}\Z')
+LIST_KINDS = {'channels':'youtube#channelListResponse',
+              'playlistItems':'youtube#playlistItemListResponse',
+              'videos':'youtube#videoListResponse',
+              'search':'youtube#searchListResponse'}
 HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com'}
 
 
 class APIError(RuntimeError):
-    def __init__(self, message, *, retryable=False, quota=False):
+    def __init__(self, message, *, retryable=False, quota=False, item_local=False):
         super().__init__(message)
         self.retryable = retryable
         self.quota = quota
+        self.item_local = item_local
 
 
 def channel_input(value):
@@ -106,11 +112,25 @@ class Client:
             raise ValueError('Enter a valid Google API key.')
         self.budget = budget
         self.cancelled = lambda: False
+        self.diagnostics = deque(maxlen=100)
+        self.diagnostic_channel = None
         self.opener = opener or urllib.request.build_opener(NoRedirect())
 
     def request(self, endpoint, **params):
         if self.cancelled():
             raise APIError('Scan stopped.')
+        kind = LIST_KINDS[endpoint]
+        selector = 'handle' if 'forHandle' in params else ('channel-id' if endpoint == 'channels' else 'playlist-id' if endpoint == 'playlistItems' else 'video-batch' if endpoint == 'videos' else 'search')
+        candidate = params.get('forHandle') or (params.get('id') if endpoint == 'channels' else None) or self.diagnostic_channel
+        try:
+            _, channel = channel_input(candidate) if isinstance(candidate, str) else (None, None)
+        except ValueError:
+            channel = None
+        def record(code, shape, *, kind_ok=None, total=None, count=None, per_page=None):
+            self.diagnostics.append(dict(endpoint=endpoint, selector=selector, http=code, shape=shape,
+                kind_matches=kind_ok, total=total, items=count, results_per_page=per_page, channel=channel,
+                time=datetime.now(PACIFIC).isoformat(timespec="seconds")))
+        params['fields'] = 'kind,pageInfo(totalResults,resultsPerPage),' + params['fields']
         self.budget.charge(endpoint == 'search')
         url = 'https://www.googleapis.com/youtube/v3/' + endpoint + '?' + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, headers={'Accept':'application/json', 'X-Goog-Api-Key':self.key})
@@ -121,6 +141,7 @@ class Client:
                 raise ValueError()
             obj = json.loads(raw)
         except urllib.error.HTTPError as e:
+            record(e.code,'http-error')
             quota = False
             if e.code == 403:
                 try:
@@ -128,14 +149,33 @@ class Client:
                     quota = any(x.get('reason') in ('quotaExceeded','dailyLimitExceeded') for x in errors)
                 except (ValueError, TypeError, AttributeError, OSError):
                     pass
-            raise APIError(f'YouTube HTTP {e.code}. Check API access and quota.', retryable=e.code == 429 or 500 <= e.code < 600, quota=quota) from None
+            raise APIError(f'YouTube HTTP {e.code}. Check API access and quota.', retryable=e.code == 429 or 500 <= e.code < 600, quota=quota,
+                item_local=e.code == 404 and endpoint in ('channels','playlistItems')) from None
         except OSError:
+            record(None,'connection-failed')
             raise APIError('YouTube connection failed.', retryable=True) from None
         except ValueError:
-            raise APIError('Invalid YouTube response.') from None
-        if not isinstance(obj, dict) or not isinstance(obj.get('items'), list) or not all(isinstance(x, dict) for x in obj['items']):
-            raise APIError('Invalid YouTube items response.')
-        return obj['items']
+            record(200,'invalid-json-or-size')
+            raise APIError('Invalid YouTube list response.',item_local=endpoint in ('channels','playlistItems')) from None
+        def count(value):
+            return value if type(value) is int and 0 <= value <= 10**12 else None
+        obj = self.mapping(obj)
+        meta = self.mapping(obj.get('pageInfo'))
+        total, per_page = count(meta.get('totalResults')), count(meta.get('resultsPerPage'))
+        kind_ok = obj.get('kind') == kind
+        items = obj.get('items')
+        n = len(items) if isinstance(items,list) else None
+        no_error = 'error' not in obj and kind_ok and total is not None and per_page is not None
+        if no_error and total == 0 and ('items' not in obj or items == []):
+            record(200,'confirmed-empty',kind_ok=True,total=total,count=n,per_page=per_page)
+            return []
+        # Search totalResults is approximate; do not require it to equal page size.
+        if no_error and total > 0 and items and isinstance(items,list) and all(isinstance(x,dict) for x in items):
+            record(200,'list',kind_ok=True,total=total,count=n,per_page=per_page)
+            return items
+        record(200,'malformed-list',kind_ok=kind_ok,total=total,count=n,per_page=per_page)
+        raise APIError(f'Unexpected YouTube {endpoint} list structure.',
+                       item_local=endpoint in ('channels','playlistItems'))
 
     @staticmethod
     def mapping(value):
@@ -149,7 +189,7 @@ class Client:
         item = rows[0]
         playlist = self.mapping(self.mapping(item.get('contentDetails')).get('relatedPlaylists')).get('uploads', '')
         if not isinstance(playlist,str) or not re.fullmatch(r'[A-Za-z0-9_-]{4,128}', playlist):
-            return None
+            raise APIError('Channel has no usable uploads playlist.', item_local=True)
         return self.mapping(item.get('snippet')).get('title', selector), playlist
 
     def uploads(self, playlist):

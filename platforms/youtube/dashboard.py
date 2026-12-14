@@ -1,4 +1,5 @@
 """Pulse Social YouTube Intelligence window."""
+import json
 import os
 import queue
 import threading
@@ -9,6 +10,7 @@ from tkinter import ttk
 
 from .intelligence import APIError, Budget, Client, load_watchlist, save_watchlist, quota_wait_ms
 from .timing import UK
+from .table_style import install_youtube_table_style
 
 BG = '#070910'
 PANEL = '#101827'
@@ -34,11 +36,7 @@ def open_dashboard(parent, data_dir=None):
     root.geometry('1120x660')
     root.minsize(820, 480)
     root.configure(bg=BG)
-    style = ttk.Style(root)
-    style.configure('PulseYT.Treeview', background=PANEL, fieldbackground=PANEL, foreground=TEXT, rowheight=24)
-    style.configure('PulseYT.Treeview.Heading', background='#202c42', foreground=TEXT, relief='flat')
-    style.layout('PulseYT.Treeview.Heading', [('Treeheading.cell', {'sticky':'nswe'}), ('Treeheading.padding', {'sticky':'nswe','children':[('Treeheading.text',{'sticky':'we'})]})])
-    style.map('PulseYT.Treeview', background=[('selected','#5b164a')])
+    install_youtube_table_style(root)
 
     def label(page, text='', **kw):
         return tk.Label(page, text=text, bg=BG, fg=TEXT, **kw)
@@ -91,7 +89,7 @@ def open_dashboard(parent, data_dir=None):
 
     label(root,'YOUTUBE INTELLIGENCE  /  v0.3',font=('Segoe UI',18,'bold')).pack(anchor='w',padx=14,pady=8)
     state = tk.StringVar(value='Stopped')
-    last = tk.StringVar(value='Last successful scan: not yet')
+    last = tk.StringVar(value='Last successful refresh: not yet')
     label(root,textvariable=state,anchor='w').pack(fill='x',padx=14)
     label(root,textvariable=last,anchor='w').pack(fill='x',padx=14)
     nav = row(root)
@@ -115,7 +113,8 @@ def open_dashboard(parent, data_dir=None):
     watch = pages['Channel Watchlist']
     label(watch,'Enter one @handle, channel ID or official channel URL per line (up to 50).').pack(anchor='w')
     inputs = tk.Text(watch,height=9,bg=PANEL,fg=TEXT,insertbackground=TEXT)
-    inputs.pack(fill='both',expand=True,pady=4)
+    inputs.configure(height=4)
+    inputs.pack(fill='x',pady=4)
     watch_status = tk.StringVar()
     try:
         inputs.insert('1.0','\n'.join(load_watchlist(watch_file)))
@@ -129,6 +128,8 @@ def open_dashboard(parent, data_dir=None):
             watch_status.set(str(e) if isinstance(e,ValueError) else 'Could not save the channel list.')
     button(row(watch),'SAVE CHANNELS',save)
     label(watch,textvariable=watch_status).pack(anchor='w')
+    label(watch,'Channel connection and upload status from the most recent cycle').pack(anchor='w',pady=(8,4))
+    channel_tree = table(watch,[('channel','Watchlist channel',180),('status','Status',135),('details','Details',400)])
 
     settings = pages['Settings']
     key = tk.StringVar(value=os.environ.get('PULSE_YOUTUBE_API_KEY',''))
@@ -140,7 +141,7 @@ def open_dashboard(parent, data_dir=None):
     label(b,'Monitor interval (120–3600 seconds)').pack(side='left')
     entry(b,interval,width=8)
     label(settings,'Local safeguard: 40 searches and 4,000 other requests per Pacific day. Project quota can differ.').pack(anchor='w')
-    estimate = tk.StringVar(value='At the default 15-minute interval, 20 channels fit the local daily budget.')
+    estimate = tk.StringVar(value='Use a longer interval for all-day monitoring of larger watchlists.')
     label(settings,textvariable=estimate,wraplength=690,justify='left').pack(anchor='w')
     label(settings,'Discovery is manual and separate from automated channel monitoring.').pack(anchor='w')
 
@@ -193,6 +194,15 @@ def open_dashboard(parent, data_dir=None):
     routes = {}
     previous = {}
     current = None
+    latest_api = None
+    def copy_report():
+        if latest_api is None:
+            state.set('No API diagnostics available yet.')
+            return
+        root.clipboard_clear()
+        report = tuple(latest_api.diagnostics)
+        root.clipboard_append(json.dumps({'status':state.get(),'last_refresh':last.get(),'api':report},indent=2))
+    button(buttons,'COPY API DIAGNOSTICS',copy_report)
 
     def launch(kind, function):
         nonlocal busy
@@ -209,7 +219,7 @@ def open_dashboard(parent, data_dir=None):
         return True
 
     def scan():
-        nonlocal pending,stop_scan
+        nonlocal pending,stop_scan,latest_api
         pending = None
         if not running or paused:
             return
@@ -217,6 +227,7 @@ def open_dashboard(parent, data_dir=None):
             pending = root.after(500,scan)
             return
         client, selectors, _ = current
+        latest_api = client
         stop_scan = threading.Event()
         client.cancelled = stop_scan.is_set
         cached = routes.copy()
@@ -224,27 +235,38 @@ def open_dashboard(parent, data_dir=None):
         def work():
             by_id = {}
             status_rows = []
-            next_seen = {}
+            video_rows = []
+            next_seen = seen.copy()
+            ok = 0
             for selector in selectors:
-                resolved = cached.get(selector) or client.resolve(selector)
-                if not resolved:
-                    status_rows.append((selector,'Channel not returned','','','','','Unavailable'))
+                client.diagnostic_channel = selector
+                try:
+                    resolved = cached.get(selector) or client.resolve(selector)
+                    if not resolved:
+                        status_rows.append((selector,'Unavailable','YouTube returned no matching channel. Check the exact @handle.'))
+                        continue
+                    cached[selector] = resolved
+                    name, playlist = resolved
+                    ids = client.uploads(playlist)
+                except APIError as e:
+                    if not e.item_local:
+                        raise
+                    cached.pop(selector,None)
+                    status_rows.append((selector,'Channel error',str(e)))
                     continue
-                cached[selector] = resolved
-                name, playlist = resolved
-                ids = client.uploads(playlist)
-                if not ids:
-                    status_rows.append((name,'No public uploads returned','','','','','Unavailable'))
+                ok += 1
+                status_rows.append((selector,'Monitoring' if ids else 'No public uploads',f'{len(ids)} public uploads returned.'))
                 next_seen[selector] = tuple(dict.fromkeys((*ids, *seen.get(selector, ()))))[:200]
                 for v in ids:
                     by_id[v] = name, selector in seen and v not in seen[selector]
+            client.diagnostic_channel = None
             videos, missing = client.videos(by_id)
             for v in videos:
                 name, added = by_id[v.id]
                 def count(raw): return f'{int(raw):,}' if raw.isdecimal() else raw
-                status_rows.append((name,v.title,local_time(v.published),count(v.views),count(v.likes),count(v.comments),'New upload' if added else 'Observed'))
-            status_rows.extend((by_id[v][0],v,'','','','','Not returned') for v in missing)
-            return status_rows,cached,next_seen
+                video_rows.append((name,v.title,local_time(v.published),count(v.views),count(v.likes),count(v.comments),'New upload' if added else 'Observed'))
+            video_rows.extend((by_id[v][0],v,'','','','','Not returned') for v in missing)
+            return video_rows,status_rows,cached,next_seen,ok,len(selectors)
         if launch('scan',work):
             state.set('Scanning public uploads…')
         else:
@@ -291,6 +313,7 @@ def open_dashboard(parent, data_dir=None):
         routes.clear()
         previous.clear()
         fill(monitor_tree,())
+        fill(channel_tree,())
         state.set('Stopped. Live results cleared.')
 
     def pause():
@@ -343,11 +366,17 @@ def open_dashboard(parent, data_dir=None):
                 else:
                     running = False
             else:
-                rows,routes,previous = result
+                rows,statuses,routes,previous,ok,total = result
                 fill(monitor_tree,rows)
-                last.set('Last successful scan: '+datetime.now(UK).strftime('%d %b %H:%M:%S %Z'))
-                state.set(('Recovered' if failures else 'Healthy')+f' / {len(rows)} rows')
-                failures = 0
+                fill(channel_tree,statuses)
+                if ok:
+                    last.set('Last successful refresh: '+datetime.now(UK).strftime('%d %b %H:%M:%S %Z')+f' ({ok}/{total} channels)')
+                    health = ('Recovered' if failures else 'Healthy') if ok == total else 'Degraded / partial scan'
+                    state.set(f'{health} / {ok} of {total} channels refreshed')
+                    failures = 0 if ok == total else failures+1
+                else:
+                    failures += 1
+                    state.set(f'Degraded ({failures}) / no channels refreshed (0 of {total}); retry scheduled')
                 pending = root.after(current[2]*1000,scan)
         poll_job = root.after(150,process)
 
