@@ -4,7 +4,7 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -90,6 +90,13 @@ class Budget:
         state[field] += 1
         write_json(self.file, state)
         return state
+
+
+def quota_wait_ms(now=None):
+    # Subtract epoch times, not wall times, to handle 23/25-hour Pacific days.
+    now = (now or datetime.now(PACIFIC)).astimezone(PACIFIC)
+    reset = datetime.combine(now.date() + timedelta(days=1), time.min, PACIFIC)
+    return max(1000, int((reset.timestamp() - now.timestamp()) * 1000) + 2000)
 
 
 class Client:

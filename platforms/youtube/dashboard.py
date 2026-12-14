@@ -7,7 +7,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 
-from .intelligence import APIError, Budget, Client, load_watchlist, save_watchlist
+from .intelligence import APIError, Budget, Client, load_watchlist, save_watchlist, quota_wait_ms
 from .timing import UK
 
 BG = '#070910'
@@ -140,6 +140,8 @@ def open_dashboard(parent, data_dir=None):
     label(b,'Monitor interval (120–3600 seconds)').pack(side='left')
     entry(b,interval,width=8)
     label(settings,'Local safeguard: 40 searches and 4,000 other requests per Pacific day. Project quota can differ.').pack(anchor='w')
+    estimate = tk.StringVar(value='At the default 15-minute interval, 20 channels fit the local daily budget.')
+    label(settings,textvariable=estimate,wraplength=690,justify='left').pack(anchor='w')
     label(settings,'Discovery is manual and separate from automated channel monitoring.').pack(anchor='w')
 
     live = pages['Live Monitor']
@@ -264,6 +266,10 @@ def open_dashboard(parent, data_dir=None):
             if not selectors or not 120 <= seconds <= 3600:
                 raise ValueError('Save at least one channel and enter a 120–3600 second interval.')
             client = Client(key.get(),budget)
+            count = len(selectors)
+            worst = count + (90_000 // seconds + 1) * (count + (count * 20 + 49) // 50)
+            estimate.set(f'Up to {worst:,} requests over a full Pacific day at this setting (local cap: 4,000).'
+                         + (' Increase the interval for all-day operation.' if worst > 4000 else ''))
         except (ValueError,OSError) as e:
             state.set(str(e) if isinstance(e,ValueError) else 'Could not load the watchlist.')
             return
@@ -329,7 +335,10 @@ def open_dashboard(parent, data_dir=None):
             if error:
                 failures += 1
                 state.set(f'Degraded ({failures}): {error}')
-                if getattr(error,'retryable',False):
+                if getattr(error,'quota',False):
+                    state.set('Quota paused. Monitoring resumes after the next midnight Pacific reset.')
+                    pending = root.after(quota_wait_ms(),scan)
+                elif getattr(error,'retryable',False):
                     pending = root.after(min(900,30*2**min(failures,5))*1000,scan)
                 else:
                     running = False

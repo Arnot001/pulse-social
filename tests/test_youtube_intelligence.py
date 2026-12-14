@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from platforms.youtube.intelligence import APIError, Budget, Client, channel_input, load_watchlist, save_watchlist
+from platforms.youtube.intelligence import APIError, Budget, Client, channel_input, load_watchlist, save_watchlist, quota_wait_ms
 
 
 class Opener:
@@ -55,6 +55,12 @@ class IntelligenceTests(unittest.TestCase):
         self.assertEqual(b.charge()['day'],'2026-07-07')
         now = now.replace(hour=7,minute=0)
         self.assertEqual(b.charge(search=True),dict(day='2026-07-08',search=1,regular=0))
+
+    def test_reset_wait_handles_pacific_dst(self):
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo('America/Los_Angeles')
+        self.assertEqual(quota_wait_ms(datetime(2026,3,8,0,tzinfo=tz)), 23*3600_000+2000)
+        self.assertEqual(quota_wait_ms(datetime(2026,11,1,0,tzinfo=tz)), 25*3600_000+2000)
 
     def test_playlist_batched_stats_and_explicit_region(self):
         o = Opener()
