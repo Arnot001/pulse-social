@@ -222,6 +222,18 @@ def open_tiktok_cleanup() -> None:
         )
 
 
+def open_youtube_timing() -> None:
+    try:
+        from platforms.youtube.ui import open_window
+        existing = getattr(root, "youtube_timing_window", None)
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            return
+        root.youtube_timing_window = open_window(root)
+    except Exception as exc:
+        messagebox.showerror("YouTube Timing Lab", str(exc), parent=root)
+
+
 def close_all() -> None:
     if status_after_id is not None:
         root.after_cancel(status_after_id)
@@ -689,6 +701,10 @@ tk.Label(
     bg=BG,
     font=("Segoe UI", 8, "bold"),
 ).pack(side="right")
+
+youtube_button = button(footer, "YOUTUBE TIMING", open_youtube_timing)
+youtube_button.configure(padx=10, pady=1, font=("Segoe UI", 8, "bold"))
+youtube_button.pack(side="right", padx=(0, 12))
 
 licence_button = button(footer, "LICENCE", lambda: open_licence_account(root, close_all))
 licence_button.configure(padx=10, pady=1, font=("Segoe UI", 8, "bold"))
