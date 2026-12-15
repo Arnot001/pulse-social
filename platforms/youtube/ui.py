@@ -5,7 +5,7 @@ from tkinter import ttk, messagebox
 from datetime import date, datetime, timedelta
 from pathlib import Path
 import webbrowser
-from .timing import Store, UK, parse_time, plan
+from .timing import Store, UK, parse_time, plan, pilot_week
 
 BG='#070910'; PANEL='#101827'; TEXT='#f8f9fc'; MUTED='#93a0b4'; ACCENT='#ff0a8a'
 
@@ -26,7 +26,7 @@ def open_window(parent):
     label(root,'LOCAL EXPERIMENT • UK time • Manual Studio observations only • No automated collection or publishing',font=('Segoe UI',10)).pack(anchor='w',padx=14)
     tabs=ttk.Notebook(root); tabs.pack(fill='both',expand=True,padx=14,pady=10)
     ledger=tk.Frame(tabs,bg=BG); schedule=tk.Frame(tabs,bg=BG); report=tk.Frame(tabs,bg=BG)
-    tabs.add(ledger,text='Upload log'); tabs.add(schedule,text='30-day plan'); tabs.add(report,text='Timing results')
+    tabs.add(ledger,text='Upload log'); tabs.add(schedule,text='Upload schedule'); tabs.add(report,text='Timing results')
     form=tk.Frame(ledger,bg=BG); form.pack(fill='x',pady=6)
     def field(p,title,default,width):
         box=tk.Frame(p,bg=BG); box.pack(side='left',padx=5,pady=3)
@@ -57,10 +57,14 @@ def open_window(parent):
     startbar=tk.Frame(schedule,bg=BG); startbar.pack(fill='x')
     start=field(startbar,'Start date (YYYY-MM-DD)',date.today().isoformat(),16)
     sched=table(schedule,[('date','UK date',180),('day','Day',150),('time','Planned upload time (UK)',180)])
-    def fill_plan():
-        rows=plan(date.fromisoformat(start.get())); sched.delete(*sched.get_children())
+    def fill_plan(week=False):
+        start_day = date.fromisoformat(start.get())
+        rows = pilot_week(start_day) if week else plan(start_day)
+        sched.delete(*sched.get_children())
         for day,slot in rows: sched.insert('', 'end',values=(day.isoformat(),day.strftime('%A'),slot))
-    button(startbar,'GENERATE PLAN',lambda:action(fill_plan)).pack(side='left',pady=(17,0))
+    button(startbar,'7-DAY SHORTS PILOT',lambda:action(lambda:fill_plan(True))).pack(side='left',pady=(17,0),padx=5)
+    button(startbar,'30-DAY BALANCED PLAN',lambda:action(fill_plan)).pack(side='left',pady=(17,0),padx=5)
+    label(schedule,'Pilot: 12:00 and 18:00 UK daily for seven days. Schedule manually in YouTube Studio; log 24h results separately.',wraplength=740,justify='left').pack(anchor='w',pady=4)
     label(report,'Exploratory comparison of your manually logged results; not a YouTube metric or a prediction.',wraplength=700,justify='left').pack(anchor='w',pady=8)
     results=table(report,[('slot','UK time',120),('n','Completed observations',160),('median','Median 24h views',160),('state','Evidence',210)])
     label(report,'No winner declared automatically. At least 8 observations per slot before a provisional comparison; content quality and distribution delays can dominate timing.',wraplength=700,justify='left').pack(anchor='w',pady=8)
