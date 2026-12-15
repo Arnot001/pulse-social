@@ -77,3 +77,58 @@ class Store:
             slot=slot_for(parse_time(published))
             if slot and observed is not None and views is not None: groups[slot].append(views)
         return [(s,len(v),statistics.median(v) if v else None) for s,v in groups.items()]
+
+
+def pilot_week(start):
+    """Seven UK calendar days: two fixed, comparable upload windows per day."""
+    if not isinstance(start, date) or isinstance(start, datetime):
+        raise ValueError('Choose a valid UK start date.')
+    return [(start + timedelta(days=day), slot)
+            for day in range(7) for slot in ('12:00', '18:00')]
+
+
+def upload_patterns(records):
+    """Summarise sampled YouTube publish timestamps, not video performance.
+
+    Each (channel_name, selector, Video, ...) row is a latest-scan observation.
+    Repeated video IDs count only once per channel, even across scan snapshots.
+    Published times are converted from the official timestamp to UK civil time.
+    """
+    from collections import Counter
+
+    channels = {}
+    for record in records:
+        try:
+            name, selector, video = record[:3]
+            ident = video.id
+            if (not isinstance(name, str) or not isinstance(selector, str) or
+                    not isinstance(ident, str) or not name or not selector or not ident):
+                continue
+            published = parse_time(video.published)
+        except (TypeError, ValueError, AttributeError, IndexError):
+            continue
+        group = channels.setdefault(selector, {'channel': name, 'videos': {}})
+        group['videos'].setdefault(ident, published)
+
+    result = []
+    for group in channels.values():
+        dates = tuple(group['videos'].values())
+        if not dates:
+            continue
+        local = Counter(stamp.astimezone(UK).strftime('%H:%M') for stamp in dates)
+        utc = Counter(stamp.astimezone(timezone.utc).strftime('%H:%M') for stamp in dates)
+        uk_time, uk_count = sorted(local.items(), key=lambda x: (-x[1], x[0]))[0]
+        utc_time, utc_count = sorted(utc.items(), key=lambda x: (-x[1], x[0]))[0]
+        on_hour = sum(stamp.astimezone(UK).minute == 0 for stamp in dates)
+        on_half = sum(stamp.astimezone(UK).minute == 30 for stamp in dates)
+        result.append({
+            'channel': group['channel'],
+            'uploads': len(dates),
+            'on_hour': on_hour,
+            'on_half_hour': on_half,
+            'top_uk': uk_time,
+            'top_uk_count': uk_count,
+            'top_utc': utc_time,
+            'top_utc_count': utc_count,
+        })
+    return sorted(result, key=lambda x: (-x['uploads'], x['channel'].casefold()))
