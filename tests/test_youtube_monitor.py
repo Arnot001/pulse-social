@@ -29,3 +29,34 @@ class MonitorTests(unittest.TestCase):
     def test_bad_response(self):
         opener=Mock(); opener.open.return_value=io.BytesIO(b'{"items":null}')
         with self.assertRaises(RuntimeError): fetch_videos('secret-key',(A,),opener)
+
+
+class VideoEvidenceTests(unittest.TestCase):
+    def test_new_upload_excludes_restores_duplicates_unknown_and_future(self):
+        from datetime import datetime, timezone
+        from platforms.youtube.monitor import Video, new_upload
+        cutoff = datetime(2026,12,14,19,0,tzinfo=timezone.utc)
+        observed = cutoff.replace(minute=3)
+        def check(published, seen=()):
+            return new_upload(Video('x'*11,'Example',published,'32','2','1'),seen,cutoff,observed)
+        self.assertTrue(check('2026-12-14T19:01:00Z'))
+        self.assertFalse(check('2026-12-14T19:01:00Z', ('x'*11,)))
+        self.assertFalse(check('2026-12-14T18:59:59Z'))
+        self.assertFalse(check('2026-12-14T19:00:00Z'))
+        self.assertFalse(check('2026-12-14T19:04:00Z'))
+        self.assertFalse(check('2026-12-14T19:01:00'))
+        self.assertFalse(check('Unavailable'))
+
+    def test_duration_and_canonical_links_use_typed_api_fields(self):
+        from platforms.youtube.monitor import Video, canonical_links, duration_seconds, parse_video_result
+        self.assertEqual(duration_seconds('P1DT2H5M8S'),93908)
+        self.assertEqual(duration_seconds('PT0S'),0)
+        for bad in ('P','P1DT','PT','-PT1M','PTunknown',None,20):
+            self.assertIsNone(duration_seconds(bad))
+        ident, channel = 'x'*11,'UC'+'a'*22
+        _, values, _ = parse_video_result({'items':[{'id':ident,'snippet':{'channelId':channel},
+            'contentDetails':{'duration':'PT37S'}}]},[ident])
+        self.assertEqual(values[0].duration_seconds,37)
+        self.assertEqual(canonical_links(values[0]),
+                         ('https://www.youtube.com/watch?v='+ident,'https://www.youtube.com/channel/'+channel))
+        self.assertEqual(canonical_links(Video('https://example.invalid','x','','','','','https://example.invalid')),('',''))

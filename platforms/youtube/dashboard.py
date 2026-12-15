@@ -6,11 +6,14 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 import tkinter as tk
+import webbrowser
 from tkinter import ttk
 
 from .intelligence import APIError, Budget, Client, load_watchlist, save_watchlist, quota_wait_ms
 from .timing import UK
+from .monitor import canonical_links, new_upload, publication_time
 from .table_style import install_youtube_table_style
+from .key_vault import KeyVault, KeyVaultError
 
 BG = '#070910'
 PANEL = '#101827'
@@ -132,11 +135,41 @@ def open_dashboard(parent, data_dir=None):
     channel_tree = table(watch,[('channel','Watchlist channel',180),('status','Status',135),('details','Details',400)])
 
     settings = pages['Settings']
-    key = tk.StringVar(value=os.environ.get('PULSE_YOUTUBE_API_KEY',''))
+    vault = KeyVault(data / 'youtube-api-key.dpapi')
+    key_status = tk.StringVar(value='Keys are session-only unless you explicitly save one with Windows encryption.')
+    initial_key = os.environ.get('PULSE_YOUTUBE_API_KEY','')
+    if not initial_key and os.name == 'nt':
+        try:
+            saved = vault.load()
+            if saved:
+                initial_key = saved
+                key_status.set('Saved key unlocked for this Windows profile.')
+        except KeyVaultError as e:
+            key_status.set(str(e))
+    key = tk.StringVar(value=initial_key)
+    del initial_key
     interval = tk.StringVar(value='600')
     b = row(settings)
-    label(b,'Restricted Google API key (session only)').pack(side='left')
+    label(b,'Restricted Google API key').pack(side='left')
     entry(b,key,secret=True,width=38)
+    if os.name == 'nt':
+        def save_key():
+            try:
+                vault.save(key.get().strip())
+                key_status.set('Saved with Windows encryption for this user only.')
+            except KeyVaultError as e:
+                key_status.set(str(e))
+        def forget_key():
+            try:
+                vault.forget()
+                key.set('')
+                key_status.set('Saved key removed. Stop monitoring to clear an active session key.')
+            except KeyVaultError as e:
+                key_status.set(str(e))
+        actions = row(settings)
+        button(actions,'SAVE KEY ENCRYPTED',save_key)
+        button(actions,'FORGET SAVED KEY',forget_key)
+    label(settings,textvariable=key_status,wraplength=680,justify='left').pack(anchor='w')
     b = row(settings)
     label(b,'Monitor interval (120–3600 seconds)').pack(side='left')
     entry(b,interval,width=8)
@@ -147,9 +180,78 @@ def open_dashboard(parent, data_dir=None):
 
     live = pages['Live Monitor']
     buttons = row(live)
-    columns = [('channel','Channel',160),('title','Video',300),('published','Published (UK)',135),('views','Views',85),('likes','Likes',80),('comments','Comments',80),('event','Evidence',145)]
-    monitor_tree = table(live,columns)
-    label(live,'Latest 20 uploads per channel. Short video duration does not establish YouTube Shorts status.').pack(anchor='w',pady=4)
+    columns = [('channel','Channel',160),('title','Video',300),('published','Published (UK)',135),('views','Views',85),('likes','Likes',80),('comments','Comments',80),('duration','Duration',80),('event','Evidence',145)]
+    filters = row(live)
+    date_from = tk.StringVar()
+    channel_filter = tk.StringVar()
+    min_seconds = tk.StringVar()
+    max_seconds = tk.StringVar()
+    for caption,var,width in [('From date',date_from,11),('Channel',channel_filter,14),
+                              ('Seconds min',min_seconds,5),('Max',max_seconds,5)]:
+        label(filters,caption).pack(side='left')
+        entry(filters,var,width=width)
+    filter_state = tk.StringVar()
+    label(live,textvariable=filter_state,anchor='w').pack(fill='x')
+    views = ttk.Notebook(live,style='PulseYT.TNotebook')
+    views.pack(fill='both',expand=True)
+    all_panel, recent_panel = tk.Frame(views,bg=BG),tk.Frame(views,bg=BG)
+    views.add(all_panel,text='Latest observed')
+    views.add(recent_panel,text='New since monitoring started')
+    monitor_tree, recent_tree = table(all_panel,columns),table(recent_panel,columns)
+    link_map = {}
+    monitor_records = ()
+    recent_records = {}
+    def render_records():
+        try:
+            day = datetime.strptime(date_from.get().strip(),'%Y-%m-%d').date() if date_from.get().strip() else None
+            low = int(min_seconds.get()) if min_seconds.get().strip() else None
+            high = int(max_seconds.get()) if max_seconds.get().strip() else None
+            if (low is not None and low < 0) or (high is not None and high < 0) or (low is not None and high is not None and low > high):
+                raise ValueError()
+        except ValueError:
+            filter_state.set('Use YYYY-MM-DD and nonnegative seconds, with minimum no higher than maximum.')
+            return
+        channel = channel_filter.get().strip().casefold()
+        def match(record):
+            name, selector, video, _ = record
+            if channel and channel not in name.casefold() and channel not in selector.casefold():
+                return False
+            stamp = publication_time(video.published)
+            duration = video.duration_seconds
+            return ((day is None or (stamp is not None and stamp.astimezone(UK).date() >= day))
+                    and (low is None or (duration is not None and duration >= low))
+                    and (high is None or (duration is not None and duration <= high)))
+        def render(tree, records, *, recent=False):
+            rows, targets = [], []
+            for name,selector,video,added in records:
+                duration = video.duration_seconds
+                def count(raw): return f'{int(raw):,}' if raw.isdecimal() else raw
+                rows.append((name,video.title,local_time(video.published),count(video.views),count(video.likes),count(video.comments),
+                             'Unavailable' if duration is None else f'{duration:,} s','New upload' if added or recent else 'Observed'))
+                targets.append(canonical_links(video))
+            fill(tree,rows)
+            link_map[tree] = dict(zip(tree.get_children(),targets))
+        observed = [r for r in monitor_records if match(r)]
+        recent = sorted((r for r in recent_records.values() if match(r)),key=lambda r:publication_time(r[2].published),reverse=True)
+        render(monitor_tree,observed)
+        render(recent_tree,recent,recent=True)
+        filter_state.set(f'{len(observed)} matching observed video(s); {len(recent)} new since Start. Duration is not a YouTube Shorts label.')
+    def open_selected(index=0):
+        tree = recent_tree if views.select() == str(recent_panel) else monitor_tree
+        selection = tree.selection()
+        url = link_map.get(tree,{}).get(selection[0],('',''))[index] if selection else ''
+        if url:
+            webbrowser.open(url)
+        else:
+            filter_state.set('Select a video with a verified YouTube link.')
+    for tree in (monitor_tree,recent_tree):
+        tree.bind('<Double-1>',lambda e:open_selected())
+        tree.bind('<Return>',lambda e:open_selected())
+    actions = row(live)
+    actions.pack_configure(before=views)
+    button(actions,'APPLY FILTERS',render_records)
+    button(actions,'OPEN VIDEO',open_selected)
+    button(actions,'OPEN CHANNEL',lambda:open_selected(1))
 
     discovery = pages['Meme Discovery']
     opts = row(discovery)
@@ -193,6 +295,8 @@ def open_dashboard(parent, data_dir=None):
     stop_scan = threading.Event()
     routes = {}
     previous = {}
+    observed_until = {}
+    session_start = None
     current = None
     latest_api = None
     def copy_report():
@@ -232,11 +336,16 @@ def open_dashboard(parent, data_dir=None):
         client.cancelled = stop_scan.is_set
         cached = routes.copy()
         seen = previous.copy()
+        watermarks = observed_until.copy()
+        initial = session_start
+        cutoff = datetime.now(timezone.utc)
         def work():
             by_id = {}
             status_rows = []
             video_rows = []
             next_seen = seen.copy()
+            next_watermarks = watermarks.copy()
+            accepted = {}
             ok = 0
             for selector in selectors:
                 client.diagnostic_channel = selector
@@ -256,17 +365,22 @@ def open_dashboard(parent, data_dir=None):
                     continue
                 ok += 1
                 status_rows.append((selector,'Monitoring' if ids else 'No public uploads',f'{len(ids)} public uploads returned.'))
-                next_seen[selector] = tuple(dict.fromkeys((*ids, *seen.get(selector, ()))))[:200]
+                accepted[selector] = ids
                 for v in ids:
-                    by_id[v] = name, selector in seen and v not in seen[selector]
+                    by_id.setdefault(v,(name,selector))
             client.diagnostic_channel = None
             videos, missing = client.videos(by_id)
+            missing_ids = set(missing)
+            for selector,ids in accepted.items():
+                # Never advance a channel's new-upload watermark past unresolved video details.
+                if not any(v in missing_ids for v in ids):
+                    next_watermarks[selector] = cutoff
+                next_seen[selector] = tuple(dict.fromkeys((*(v for v in ids if v not in missing_ids), *seen.get(selector, ()))))[:200]
             for v in videos:
-                name, added = by_id[v.id]
-                def count(raw): return f'{int(raw):,}' if raw.isdecimal() else raw
-                video_rows.append((name,v.title,local_time(v.published),count(v.views),count(v.likes),count(v.comments),'New upload' if added else 'Observed'))
-            video_rows.extend((by_id[v][0],v,'','','','','Not returned') for v in missing)
-            return video_rows,status_rows,cached,next_seen,ok,len(selectors)
+                name,selector = by_id[v.id]
+                added = new_upload(v,seen.get(selector,()),watermarks.get(selector,initial),cutoff)
+                video_rows.append((name,selector,v,added))
+            return video_rows,status_rows,cached,next_seen,next_watermarks,ok,len(selectors)
         if launch('scan',work):
             state.set('Scanning public uploads…')
         else:
@@ -279,7 +393,7 @@ def open_dashboard(parent, data_dir=None):
             pending = None
 
     def start():
-        nonlocal running,paused,generation,current,failures
+        nonlocal running,paused,generation,current,failures,session_start,monitor_records
         if running or busy:
             return
         try:
@@ -297,6 +411,11 @@ def open_dashboard(parent, data_dir=None):
             return
         routes.clear()
         previous.clear()
+        observed_until.clear()
+        monitor_records = ()
+        recent_records.clear()
+        session_start = datetime.now(timezone.utc)
+        render_records()
         current = client,selectors,seconds
         generation += 1
         failures = 0
@@ -304,7 +423,7 @@ def open_dashboard(parent, data_dir=None):
         scan()
 
     def stop():
-        nonlocal running,paused,generation,current
+        nonlocal running,paused,generation,current,monitor_records
         running,paused = False,False
         generation += 1
         current = None
@@ -312,7 +431,10 @@ def open_dashboard(parent, data_dir=None):
         cancel()
         routes.clear()
         previous.clear()
-        fill(monitor_tree,())
+        observed_until.clear()
+        monitor_records = ()
+        recent_records.clear()
+        render_records()
         fill(channel_tree,())
         state.set('Stopped. Live results cleared.')
 
@@ -341,7 +463,7 @@ def open_dashboard(parent, data_dir=None):
         discover_state.set('Searching YouTube…' if launch('search',lambda:client.discover(query,after,dur)) else 'Wait for the current request to finish.')
 
     def process():
-        nonlocal busy,pending,poll_job,failures,routes,previous,running
+        nonlocal busy,pending,poll_job,failures,routes,previous,running,observed_until,monitor_records
         try:
             epoch,kind,result,error = messages.get_nowait()
         except queue.Empty:
@@ -366,8 +488,17 @@ def open_dashboard(parent, data_dir=None):
                 else:
                     running = False
             else:
-                rows,statuses,routes,previous,ok,total = result
-                fill(monitor_tree,rows)
+                rows,statuses,routes,previous,observed_until,ok,total = result
+                monitor_records = rows
+                for record in rows:
+                    ident = record[2].id
+                    if record[3] or ident in recent_records:
+                        recent_records[ident] = record
+                # The recent feed is current API data, not retained snapshots.
+                for ident in list(recent_records):
+                    if not any(r[2].id == ident for r in rows):
+                        del recent_records[ident]
+                render_records()
                 fill(channel_tree,statuses)
                 if ok:
                     last.set('Last successful refresh: '+datetime.now(UK).strftime('%d %b %H:%M:%S %Z')+f' ({ok}/{total} channels)')

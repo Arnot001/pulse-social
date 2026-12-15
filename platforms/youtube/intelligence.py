@@ -201,8 +201,8 @@ class Client:
         ids = list(dict.fromkeys(ids))
         for i in range(0, len(ids), 50):
             batch = ids[i:i+50]
-            items = self.request('videos', part='snippet,statistics', id=','.join(batch),
-                fields='items(id,snippet(title,publishedAt),statistics(viewCount,likeCount,commentCount))')
+            items = self.request('videos', part='snippet,statistics,contentDetails', id=','.join(batch),
+                fields='items(id,snippet(title,publishedAt,channelId),statistics(viewCount,likeCount,commentCount),contentDetails(duration))')
             _, rows, absent = parse_video_result({'items':items}, batch)
             data.extend(rows)
             missing.extend(absent)

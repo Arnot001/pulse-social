@@ -10,6 +10,8 @@ def install_youtube_table_style(master):
         'PulseYT.Treeview.field': 'Treeview.field',
         'PulseYT.Treeheading.cell': 'Treeheading.cell',
         'PulseYT.Treeheading.border': 'Treeheading.border',
+        'PulseYT.Notebook.client': 'Notebook.client',
+        'PulseYT.Notebook.tab': 'Notebook.tab',
     }
     existing = set(style.element_names())
     for name, original in mapping.items():
@@ -39,5 +41,14 @@ def install_youtube_table_style(master):
     style.map('PulseYT.Treeview', background=[('selected', '#5b164a')],
               foreground=[('selected', '#ffffff')])
     style.map('PulseYT.Treeview.Heading', background=[('pressed', '#5b164a'), ('active', '#2c3b54')])
+    style.layout('PulseYT.TNotebook', [('PulseYT.Notebook.client', {'sticky':'nswe'})])
+    style.layout('PulseYT.TNotebook.Tab', [('PulseYT.Notebook.tab', {'sticky':'nswe','children':[
+        ('Notebook.padding', {'side':'top','sticky':'nswe','children':[('Notebook.label',{'side':'top','sticky':''})]}),
+    ]})])
+    style.configure('PulseYT.TNotebook', background='#070910', bordercolor='#242f44',
+                    lightcolor='#101827', darkcolor='#101827')
+    style.configure('PulseYT.TNotebook.Tab', background='#151f30', foreground='#f8f9fc',
+                    lightcolor='#151f30', darkcolor='#151f30', bordercolor='#242f44', padding=(10,4))
+    style.map('PulseYT.TNotebook.Tab', background=[('selected','#202c42'),('active','#2c3b54')])
     return style
 

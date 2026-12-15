@@ -57,6 +57,38 @@ class Video:
     views: str
     likes: str
     comments: str
+    channel_id: str = ''
+    duration_seconds: int | None = None
+
+
+def duration_seconds(value):
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r'P(?:(\d{1,4})D)?(?:T(?:(\d{1,4})H)?(?:(\d{1,4})M)?(?:(\d{1,4})S)?)?', value)
+    if not match or not any(x is not None for x in match.groups()) or value.endswith('T'):
+        return None
+    return sum(int(n or 0)*factor for n,factor in zip(match.groups(), (86400,3600,60,1)))
+
+
+def publication_time(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+        return stamp.astimezone(timezone.utc) if stamp.utcoffset() is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def new_upload(video, seen, threshold, observed):
+    published = publication_time(video.published)
+    return video.id not in seen and published is not None and threshold < published <= observed
+
+
+def canonical_links(video):
+    channel = video.channel_id
+    return (
+        'https://www.youtube.com/watch?v='+video.id if VIDEO_ID.fullmatch(video.id) else '',
+        'https://www.youtube.com/channel/'+channel if re.fullmatch(r'UC[A-Za-z0-9_-]{22}', channel) else '',
+    )
 
 
 def _count(stats, key):
@@ -101,5 +133,7 @@ def parse_video_result(data, ids):
         ident = item['id']
         title = snippet.get('title')
         published = snippet.get('publishedAt')
-        found[ident] = Video(ident, title if isinstance(title,str) else 'Unavailable', published if isinstance(published,str) else 'Unavailable', _count(stats,'viewCount'), _count(stats,'likeCount'), _count(stats,'commentCount'))
+        details = item.get('contentDetails')
+        channel = snippet.get('channelId')
+        found[ident] = Video(ident, title if isinstance(title,str) else 'Unavailable', published if isinstance(published,str) else 'Unavailable', _count(stats,'viewCount'), _count(stats,'likeCount'), _count(stats,'commentCount'), channel if isinstance(channel,str) else '', duration_seconds(details.get('duration')) if isinstance(details,dict) else None)
     return datetime.now(timezone.utc), tuple(found[i] for i in ids if i in found), tuple(i for i in ids if i not in found)
