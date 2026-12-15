@@ -10,7 +10,7 @@ import webbrowser
 from tkinter import ttk
 
 from .intelligence import APIError, Budget, Client, load_watchlist, save_watchlist, quota_wait_ms
-from .timing import UK
+from .timing import UK, upload_patterns
 from .monitor import canonical_links, new_upload, publication_time
 from .table_style import install_youtube_table_style
 from .key_vault import KeyVault, KeyVaultError
@@ -90,7 +90,7 @@ def open_dashboard(parent, data_dir=None):
         for i, values in enumerate(rows):
             tree.insert('','end',values=values,tags=('alternate',) if i%2 else ())
 
-    label(root,'YOUTUBE INTELLIGENCE  /  v0.3',font=('Segoe UI',18,'bold')).pack(anchor='w',padx=14,pady=8)
+    label(root,'YOUTUBE INTELLIGENCE  /  v0.4',font=('Segoe UI',18,'bold')).pack(anchor='w',padx=14,pady=8)
     state = tk.StringVar(value='Stopped')
     last = tk.StringVar(value='Last successful refresh: not yet')
     label(root,textvariable=state,anchor='w').pack(fill='x',padx=14)
@@ -111,7 +111,7 @@ def open_dashboard(parent, data_dir=None):
         for name in group:
             button(strip, name, lambda n=name:show(n))
     label(pages['Overview'],'Monitor public uploads, search UK-targeted results and run independent timing experiments.').pack(anchor='w',pady=8)
-    label(pages['Overview'],'API results stay in memory. No publishing, scraping, derived metrics or historical API statistics.').pack(anchor='w')
+    label(pages['Overview'],'API results stay in memory. No publishing or scraping; time patterns are sampled, not performance predictions.').pack(anchor='w')
 
     watch = pages['Channel Watchlist']
     label(watch,'Enter one @handle, channel ID or official channel URL per line (up to 50).').pack(anchor='w')
@@ -276,6 +276,35 @@ def open_dashboard(parent, data_dir=None):
             else:
                 root.timing_lab = open_window(root)
         button(row(pages[name]),'OPEN TIMING LAB',timing)
+    patterns_page = pages['Timing Intelligence']
+    label(patterns_page,
+          'Public upload-time patterns from the latest channel scan only. Repeated times are not evidence of better views.',
+          wraplength=800, justify='left').pack(anchor='w', pady=(12, 4))
+    pattern_state = tk.StringVar(value='Start Live Monitor to analyse sampled publication timestamps.')
+    label(patterns_page, textvariable=pattern_state, wraplength=800,
+          justify='left').pack(anchor='w', pady=4)
+    pattern_tree = table(patterns_page, [
+        ('channel', 'Channel', 170), ('n', 'Uploads', 70),
+        ('hour', ':00', 60), ('half', ':30', 60),
+        ('boundary', 'On :00 or :30', 110),
+        ('uk', 'Top UK time', 110), ('uk_n', 'Repeats', 80),
+        ('utc', 'Top UTC time', 110), ('utc_n', 'Repeats', 80),
+    ])
+
+    def refresh_patterns():
+        patterns = upload_patterns(monitor_records)
+        fill(pattern_tree, [
+            (p['channel'], p['uploads'], p['on_hour'], p['on_half_hour'],
+             f"{(p['on_hour'] + p['on_half_hour']) / p['uploads']:.0%}",
+             p['top_uk'], p['top_uk_count'], p['top_utc'], p['top_utc_count'])
+            for p in patterns
+        ])
+        pattern_state.set(
+            f'{len(patterns)} sampled channel(s). Each video counted once per channel. UK times adjust for BST/GMT.'
+            if patterns else 'No sampled uploads available. Start Live Monitor and wait for a completed scan.'
+        )
+    button(row(patterns_page), 'REFRESH TIME PATTERNS', refresh_patterns)
+
     audience = pages['Audience Analytics']
     label(audience, 'Read raw reports for your own channel. An API key cannot access private analytics.',
           wraplength=650, justify='left').pack(anchor='w', pady=8)
@@ -435,6 +464,7 @@ def open_dashboard(parent, data_dir=None):
         monitor_records = ()
         recent_records.clear()
         render_records()
+        refresh_patterns()
         fill(channel_tree,())
         state.set('Stopped. Live results cleared.')
 
@@ -499,6 +529,7 @@ def open_dashboard(parent, data_dir=None):
                     if not any(r[2].id == ident for r in rows):
                         del recent_records[ident]
                 render_records()
+                refresh_patterns()
                 fill(channel_tree,statuses)
                 if ok:
                     last.set('Last successful refresh: '+datetime.now(UK).strftime('%d %b %H:%M:%S %Z')+f' ({ok}/{total} channels)')
