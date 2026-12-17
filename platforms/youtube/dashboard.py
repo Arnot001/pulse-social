@@ -1,4 +1,5 @@
 """Pulse Social YouTube Intelligence window."""
+from collections import deque
 import json
 import os
 import queue
@@ -328,6 +329,54 @@ def open_dashboard(parent, data_dir=None):
     session_start = None
     current = None
     latest_api = None
+    monitor_events = deque(maxlen=500)
+
+    def log_monitor_event(message):
+        # A bounded, in-memory log: no keys, tokens, request headers or device data.
+        timestamp = datetime.now(UK).strftime('%d %b %Y %H:%M:%S %Z')
+        monitor_events.append(f'{timestamp} | {message}')
+
+    def copy_monitor_log():
+        if not monitor_events:
+            filter_state.set('No monitoring log yet. Press START to collect events.')
+            return
+        lines = [
+            'PULSE SOCIAL / YOUTUBE INTELLIGENCE / MONITOR LOG',
+            'Copied (UK): ' + datetime.now(UK).strftime('%d %b %Y %H:%M:%S %Z'),
+            'Session events (most recent 500):',
+            *monitor_events,
+            '',
+            f'New since monitoring started (currently available): {len(recent_records)}',
+            'Channel\tTitle\tPublished (UK)\tViews\tLikes\tComments\tSeconds\tVideo link',
+        ]
+        def add_video(name, video):
+            video_url, _ = canonical_links(video)
+            def clean(value):
+                return ' '.join(str(value).split())
+            return '\t'.join(map(clean, (
+                name, video.title, local_time(video.published),
+                video.views, video.likes, video.comments,
+                video.duration_seconds if video.duration_seconds is not None else 'Unavailable',
+                video_url,
+            )))
+        for name, _selector, video, _new in recent_records.values():
+            lines.append(add_video(name, video))
+        lines.extend((
+            '', f'Latest observed video snapshot: {len(monitor_records)}',
+            'Channel\tTitle\tPublished (UK)\tViews\tLikes\tComments\tSeconds\tVideo link',
+        ))
+        for name, _selector, video, _new in monitor_records:
+            lines.append(add_video(name, video))
+        try:
+            root.clipboard_clear()
+            root.clipboard_append('\n'.join(lines))
+            root.update_idletasks()
+        except tk.TclError:
+            filter_state.set('Clipboard unavailable. Monitoring data was not changed.')
+        else:
+            filter_state.set(f'Copied {len(monitor_events)} events, {len(recent_records)} new uploads and {len(monitor_records)} observed videos.')
+
+    button(buttons,'COPY MONITOR LOG',copy_monitor_log)
     def copy_report():
         if latest_api is None:
             state.set('No API diagnostics available yet.')
@@ -444,6 +493,8 @@ def open_dashboard(parent, data_dir=None):
         monitor_records = ()
         recent_records.clear()
         session_start = datetime.now(timezone.utc)
+        monitor_events.clear()
+        log_monitor_event(f'Monitoring started; {count} channels; interval {seconds}s.')
         render_records()
         current = client,selectors,seconds
         generation += 1
@@ -467,6 +518,7 @@ def open_dashboard(parent, data_dir=None):
         refresh_patterns()
         fill(channel_tree,())
         state.set('Stopped. Live results cleared.')
+        log_monitor_event('Monitoring stopped. Last session log retained until next Start or window close.')
 
     def pause():
         nonlocal paused,generation
@@ -478,7 +530,9 @@ def open_dashboard(parent, data_dir=None):
             generation += 1
             cancel()
             state.set('Paused')
+            log_monitor_event('Monitoring paused.')
         else:
+            log_monitor_event('Monitoring resumed.')
             scan()
 
     def search():
@@ -509,6 +563,7 @@ def open_dashboard(parent, data_dir=None):
         elif epoch == generation and running and not paused:
             if error:
                 failures += 1
+                log_monitor_event(f'Scan failed ({failures} consecutive): {error}')
                 state.set(f'Degraded ({failures}): {error}')
                 if getattr(error,'quota',False):
                     state.set('Quota paused. Monitoring resumes after the next midnight Pacific reset.')
@@ -519,6 +574,11 @@ def open_dashboard(parent, data_dir=None):
                     running = False
             else:
                 rows,statuses,routes,previous,observed_until,ok,total = result
+                newly_detected = sum(1 for _name, _selector, _video, is_new in rows if is_new)
+                log_monitor_event(f'Scan completed: {ok}/{total} channels, {len(rows)} visible video records, {newly_detected} newly detected uploads.')
+                for channel, channel_status, details in statuses:
+                    if channel_status != 'Monitoring':
+                        log_monitor_event(f'Channel {channel}: {channel_status}; {details}')
                 monitor_records = rows
                 for record in rows:
                     ident = record[2].id
