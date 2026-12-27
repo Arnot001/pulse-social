@@ -66,7 +66,7 @@ def thumbnail(path, size):
         return image.convert("RGB")
 
 
-def ask(prompt, schema, *, model=None, image=None):
+def ask(prompt, schema, *, model=None, image=None, seed=None):
     body = {
         "model": os.environ.get("PULSE_OLLAMA_MODEL", "qwen3:4b"),
         "stream": False,
@@ -80,6 +80,8 @@ def ask(prompt, schema, *, model=None, image=None):
             "num_ctx": 2048,
         },
     }
+    if seed is not None:
+        body["options"].update(seed=seed, num_thread=4)
     if image:
         buf = io.BytesIO()
         thumbnail(image, (672, 672)).save(buf, format="PNG")
@@ -197,6 +199,11 @@ def analyse(description):
 
 FEEDBACK = {
     "Brilliant": "Keep this approach",
+    "Forced wordplay": "Avoid strained idioms and abstract wordplay. Use ordinary British speech",
+    "No reversal": "Never echo or negate the setup. Reveal a concrete new fact",
+    "Vague observation": "Replace general observations with a specific consequence",
+    "Explains the joke": "Cut any explanation. End on the surprising detail",
+    "Neither works": "Abandon this premise and switch mechanisms",
     "Average": "Replace familiar observations with specific surprises",
     "Shite": "Change the premise completely",
     "Too predictable": "Hide the twist until the very last word",
@@ -221,7 +228,29 @@ def similar(a, b):
     )
 
 
-def jokes(topic, style, seconds, patterns=(), previous=(), guidance="", blocked=()):
+def draft_problem(setup, ending):
+    a, b = normal(setup), normal(ending)
+    if not a or not b:
+        return "Empty"
+    if re.search(
+        r"\b(the joke is|this is funny|the punchline is|the humour|the humor|the irony is)\b",
+        b,
+    ):
+        return "Explains the joke"
+    if similar(a, b) or (
+        len(b.split()) > 4 and len(set(b.split()) - set(a.split())) < 2
+    ):
+        return "No reversal"
+    if len(b.split()) >= 10 and any(
+        b.count(" ".join(b.split()[i : i + 4])) > 1 for i in range(len(b.split()) - 3)
+    ):
+        return "Repetitive"
+    return ""
+
+
+def jokes(
+    topic, style, seconds, patterns=(), previous=(), guidance="", blocked=(), seed=None
+):
     if not topic.strip():
         raise ValueError("Enter a topic first.")
     schema = {
@@ -234,12 +263,17 @@ def jokes(topic, style, seconds, patterns=(), previous=(), guidance="", blocked=
         f"Write three original {style} jokes in British English for adults about {topic}. "
         f"Each must fit a {seconds} second Short, roughly {max(6, int(seconds)*3)} words total. "
         "Use misdirection, escalation and a literal interpretation respectively. Make each punchline change the meaning of its setup. Short natural spoken lines. "
+        "Use natural British dialogue. Prefer a specific surprising fact that makes the first line mean something else. "
+        "Keep punchlines under ten words. Reject vague observations, forced puns, idiom fragments, "
+        "echoes, simple negation and explanations. A listener must understand the twist immediately. "
         "No existing jokes, borrowed punchlines, explanations, labels or hashtags. "
         "Use different speakers, settings and premises. Never reuse a template by swapping nouns. "
         f"Optional highly rated techniques: {list(patterns)}. {guidance}"
     )
-    for _ in range(2):
-        result = ask(prompt, schema)
+    for attempt in range(4 if seed is not None else 2):
+        result = ask(
+            prompt, schema, **({"seed": seed + attempt} if seed is not None else {})
+        )
         choices = [
             (item["setup"].strip(), item["punchline"].strip()) for item in result
         ]
@@ -249,7 +283,8 @@ def jokes(topic, style, seconds, patterns=(), previous=(), guidance="", blocked=
         if (
             len(choices) == len(endings) == 3
             and all(
-                a and b and not any(similar(b, line) for line in (*previous, *blocked))
+                not draft_problem(a, b)
+                and not any(similar(b, line) for line in (*previous, *blocked))
                 for a, b in choices
             )
             and not any(
@@ -260,7 +295,7 @@ def jokes(topic, style, seconds, patterns=(), previous=(), guidance="", blocked=
             and len({a.casefold() for a, _ in choices}) == 3
         ):
             return choices
-        prompt += " Retry with three completely different setups and punchlines."
+        prompt += " Recheck each twist for coherence. Retry with three completely different setups and punchlines."
     raise ValueError("The model repeated itself. Try generating again.")
 
 
@@ -433,8 +468,29 @@ class Library:
                 ORDER BY (topic=? COLLATE NOCASE) DESC,rowid DESC LIMIT 15""",
                 (style, topic, topic),
             ).fetchall()
-        counts = Counter((FEEDBACK[v] + " for " + t) for t, v in rows)
-        return ". ".join(k for k, n in counts.most_common(4))
+        counts = Counter(
+            (FEEDBACK[v] + " for " + t)
+            for t, v in rows
+            if v
+            not in (
+                "Forced wordplay",
+                "No reversal",
+                "Vague observation",
+                "Explains the joke",
+            )
+        )
+        return ". ".join(
+            dict.fromkeys(
+                [self.rejection_notes(), *(k for k, n in counts.most_common(4))]
+            )
+        ).strip(". ")
+
+    def rejection_notes(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            reasons = db.execute(
+                "SELECT DISTINCT verdict FROM joke_feedback WHERE verdict IN ('Forced wordplay','No reversal','Vague observation','Explains the joke')"
+            )
+            return ". ".join(FEEDBACK[v] for (v,) in reasons)
 
     def blocked(self):
         with closing(sqlite3.connect(self.db)) as db:

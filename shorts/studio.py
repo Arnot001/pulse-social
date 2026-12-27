@@ -296,14 +296,24 @@ class Studio(tk.Toplevel):
     def writing_tools(self):
         self.library = None
         self.choices = []
-        page = self.page("  Joke writer  ")
+        self.lab_page = page = self.page("  Joke Lab  ")
         self.row(page, "topic", "Keyword")
         ttk.Combobox(
             page, textvariable=self.fields["style"], values=STYLES, state="readonly"
         ).pack(fill="x", pady=6)
-        button(page, "Generate / regenerate three", self.generate, True).pack(
-            anchor="w"
-        )
+        tools = tk.Frame(page, bg=BG)
+        tools.pack(fill="x")
+        button(tools, "Generate / regenerate", self.generate, True).pack(side="left")
+        self.use_brain = tk.BooleanVar(self, True)
+        tk.Checkbutton(
+            tools,
+            text="Brain",
+            variable=self.use_brain,
+            bg=BG,
+            fg=INK,
+            selectcolor=PANEL,
+        ).pack(side="left")
+        button(tools, "Blind test", self.blind).pack(side="right")
         self.options = tk.Frame(page, bg=BG)
         self.options.pack(fill="both", expand=True)
         label(
@@ -545,16 +555,19 @@ class Studio(tk.Toplevel):
             self.fields[k].get() for k in ("topic", "style", "seconds")
         )
         previous = [line for _, line in self.choices]
+        enabled = self.use_brain.get()
 
         def work():
-            patterns = self.library.patterns(topic, style) if self.library else []
+            patterns = (
+                self.library.patterns(topic, style) if self.library and enabled else []
+            )
             return jokes(
                 topic,
                 style,
                 seconds,
                 patterns,
                 previous,
-                self.library.guidance(topic, style) if self.library else "",
+                self.library.guidance(topic, style) if self.library and enabled else "",
                 self.library.blocked() if self.library else (),
             )
 
@@ -583,6 +596,90 @@ class Studio(tk.Toplevel):
             self.status.set("Choose one draft to edit.")
 
         self.run_task(work, ready, "Writing with local Ollama…")
+
+    def blind(self):
+        from .lab import comparisons, save
+
+        folder = filedialog.askdirectory(
+            parent=self, title="Choose a comparison folder"
+        )
+        if not folder:
+            return
+        try:
+            rows = list(comparisons(folder))
+        except (ValueError, OSError, KeyError) as exc:
+            return self.status.set(str(exc))
+        if not rows:
+            return self.status.set("No complete comparison pairs in this folder.")
+        window = tk.Toplevel(self, bg=BG)
+        window.title("Joke Lab • Blind comparison")
+        window.geometry("820x560")
+        title = label(window, "")
+        title.pack(pady=8)
+        controls = tk.Frame(window, bg=BG)
+        controls.pack(side="bottom", pady=8)
+        cards = [
+            tk.Text(
+                window,
+                wrap="word",
+                bg=PANEL,
+                fg=INK,
+                font=("Segoe UI", 11),
+                width=35,
+                padx=12,
+                pady=12,
+            )
+            for _ in range(2)
+        ]
+        for card in cards:
+            card.pack(side="left", fill="both", expand=True, padx=6)
+
+        def show():
+            remaining = [pair for pair in rows if pair[1]["vote"] is None]
+            if not remaining:
+                wins = sum(r["vote"] == r["brain"] for _, r in rows)
+                ties = sum(r["vote"] == "tie" for _, r in rows)
+                rejected = sum(r["vote"] == "neither" for _, r in rows)
+                self.status.set(
+                    f"Preferences only • Brain {wins}  /  baseline {len(rows)-wins-ties-rejected}  /  tied {ties} / neither {rejected}"
+                )
+                window.destroy()
+                return
+            path, row = remaining[0]
+            title.configure(
+                text=f"{row['topic']}  •  {row['style']}  •  {len(remaining)} left"
+            )
+            for card, choices in zip(cards, row["sets"]):
+                card.configure(state="normal")
+                self.fill_notes(
+                    [card], ["\n\n".join("\n".join(pair) for pair in choices)]
+                )
+                card.configure(state="disabled")
+
+            def vote(value):
+                if value == "neither" and self.library:
+                    for group in row["sets"]:
+                        for i, pair in enumerate(group):
+                            self.library.rate(
+                                row["topic"], row["style"], pair, i, "Neither works"
+                            )
+                save(path, dict(row, vote=value))
+                row["vote"] = value
+                show()
+
+            for w in controls.winfo_children():
+                w.destroy()
+            for text, value in [
+                ("Prefer left", 0),
+                ("Tie", "tie"),
+                ("Neither works", "neither"),
+                ("Prefer right", 1),
+            ]:
+                button(controls, text, lambda v=value: vote(v)).pack(
+                    side="left", padx=5
+                )
+
+        show()
 
     def use(self, pair):
         self.fields["setup"].set(pair[0])

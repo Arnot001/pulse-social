@@ -148,3 +148,27 @@ def test_feedback_and_retrieval(tmp_path, monkeypatch):
             guidance=guidance,
             blocked=lib.blocked(),
         )
+
+
+def test_paired_lab_resume_and_votes(tmp_path, monkeypatch):
+    from shorts import lab
+
+    lib = brain.Library(tmp_path)
+    lib.save("Reference", "Dark", "Reverse expectations", "why", 5)
+    calls = []
+
+    def generate(topic, style, seconds, patterns, seed, **kwargs):
+        calls.append((topic, seed, bool(patterns)))
+        return [(topic, str(i)) for i in range(3)]
+
+    monkeypatch.setattr(lab, "jokes", generate)
+    lab.evaluate(tmp_path, lib)
+    pairs = list(lab.comparisons(tmp_path))
+    assert len(pairs) == 30 and len(calls) == 60
+    assert sum(row["brain"] for _, row in pairs) == 15
+    for first, second in zip(calls[::2], calls[1::2]):
+        assert first[:2] == second[:2] and first[2] != second[2]
+    path, row = pairs[0]
+    lab.save(path, dict(row, vote="tie"))
+    lab.evaluate(tmp_path, lib)
+    assert len(calls) == 60 and next(lab.comparisons(tmp_path))[1]["vote"] == "tie"
