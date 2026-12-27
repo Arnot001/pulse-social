@@ -25,6 +25,8 @@ QUALITY_TOPICS = (
     "a delayed bus in the rain", "the works Christmas do", "a flat viewing",
 )
 QUALITY_EXPERIMENT = "quality-v1"
+REFERENCE_EXPERIMENT = "reference-v1"
+HELD_OUT_EXPERIMENTS = (QUALITY_EXPERIMENT, REFERENCE_EXPERIMENT)
 BATCH_SIZE = 10
 
 
@@ -182,7 +184,7 @@ def record_vote(path, row, index, value, library, *, publishable=(), note=""):
         raise ValueError("Neither works cannot mark either draft publishable.")
     if not 0 <= index < 3:
         raise ValueError("Invalid comparison index")
-    if row.get("experiment") == QUALITY_EXPERIMENT:
+    if row.get("experiment") in HELD_OUT_EXPERIMENTS:
         if path.exists():
             current=json.loads(path.read_text(encoding="utf8"))
             if any(current.get(k)!=row.get(k) for k in
@@ -190,7 +192,7 @@ def record_vote(path, row, index, value, library, *, publishable=(), note=""):
                 raise ValueError("This review changed in another window. Reopen the trial before voting.")
         if row.get("votes",[None]*3)[index] is not None:
             raise ValueError("A review is already saved for this comparison.")
-    if value == "neither" and library and row.get("experiment") != QUALITY_EXPERIMENT:
+    if value == "neither" and library and row.get("experiment") not in HELD_OUT_EXPERIMENTS:
         for group in row["sets"]:
             library.rate(
                 row["topic"], row["style"], group[index], index, "Neither works"
@@ -222,9 +224,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder")
     parser.add_argument("--phase3", action="store_true", help="Compare the experimental comedy editor prompt.")
+    parser.add_argument("--phase4", action="store_true", help="Compare reference assistance on original media.")
     parser.add_argument("--summary", action="store_true", help="Summarise saved votes without running Ollama.")
     args = parser.parse_args()
     if args.summary:
         print(json.dumps(review_summary(list(comparisons(args.folder))), indent=2))
+    elif args.phase4:
+        from .reference_trial import evaluate as evaluate_reference
+        evaluate_reference(args.folder, Library())
     else:
         (evaluate_quality if args.phase3 else evaluate)(args.folder, Library())

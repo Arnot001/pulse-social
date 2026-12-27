@@ -324,6 +324,14 @@ class Studio(tk.Toplevel):
             selectcolor=PANEL,
         ).pack(side="left")
         button(tools, "Blind test", self.blind).pack(side="right")
+        reference_line = tk.Frame(page, bg=BG)
+        reference_line.pack(fill="x", pady=3)
+        self.reference_assist = tk.BooleanVar(self, False)
+        tk.Checkbutton(reference_line, text="Reference assist", variable=self.reference_assist,
+                       bg=BG, fg=INK, selectcolor=PANEL).pack(side="left")
+        self.media_description = tk.StringVar(self)
+        label(reference_line, "Media cues / dialogue").pack(side="left", padx=4)
+        entry(reference_line, self.media_description).pack(side="left", fill="x", expand=True, ipady=3)
         scroll = ttk.Scrollbar(page, orient="vertical")
         canvas = tk.Canvas(
             page, bg=BG, highlightthickness=0, yscrollcommand=scroll.set, height=160
@@ -369,6 +377,7 @@ class Studio(tk.Toplevel):
         )
         self.saved = ttk.Combobox(page, state="readonly")
         self.saved.pack(fill="x", pady=3)
+        button(page, "Established references (study only)", self.show_educational_references).pack(anchor="w")
         self.saved.bind(
             "<<ComboboxSelected>>",
             lambda e: self.open_record(self.records[self.saved.current()]),
@@ -445,6 +454,47 @@ class Studio(tk.Toplevel):
             self.refresh()
         except Exception as exc:
             self.status.set(f"Library unavailable • {exc}")
+
+    def show_educational_references(self):
+        window = getattr(self, "educational_window", None)
+        if window and window.winfo_exists():
+            window.lift()
+            return
+        self.educational_window = window = tk.Toplevel(self, bg=BG)
+        window.title("Comedy Brain | Educational references (not rated)")
+        window.geometry("740x520")
+        query = tk.StringVar(window)
+        label(window, "Search collection 001 by mechanism, subject or media cue").pack(anchor="w", padx=12)
+        entry(window, query).pack(fill="x", padx=12, pady=3)
+        selector = ttk.Combobox(window, state="readonly")
+        selector.pack(fill="x", padx=12, pady=5)
+        viewer = tk.Text(window, wrap="word", bg=PANEL, fg=INK, font=("Segoe UI", 11))
+        viewer.pack(fill="both", expand=True, padx=12, pady=8)
+        rows = []
+
+        def show(event=None):
+            index = selector.current()
+            viewer.configure(state="normal")
+            viewer.delete("1.0", "end")
+            if 0 <= index < len(rows):
+                row = rows[index]
+                for key in ("title", "caption", "visual", "expectation", "payoff",
+                            "explanation", "mechanisms", "lesson", "avoid", "source", "rights"):
+                    value = row[key]
+                    viewer.insert("end", f"{key.title()}: " + (", ".join(value) if isinstance(value, list) else value) + "\n\n")
+            viewer.configure(state="disabled")
+
+        def refresh(*args):
+            rows[:] = self.library.reference_records(query.get())
+            selector.configure(values=[f"{r['id']} | {r['title']}" for r in rows])
+            if rows:
+                selector.current(0)
+            else:
+                selector.set("No matching references")
+            show()
+        selector.bind("<<ComboboxSelected>>", show)
+        query.trace_add("write", refresh)
+        refresh()
 
     def switch_view(self, event=None):
         self.preview_box.pack_forget()
@@ -588,11 +638,13 @@ class Studio(tk.Toplevel):
         previous = [line for _, line in self.choices]
         enabled = self.use_brain.get()
         quality = self.quality_writer.get()
+        assisted = self.reference_assist.get()
+        media = self.media_description.get().strip()
 
         def work():
             patterns = (
                 self.library.patterns(topic, style)
-                if self.library and enabled and not quality
+                if self.library and enabled and not (quality or assisted)
                 else []
             )
             return jokes(
@@ -603,7 +655,10 @@ class Studio(tk.Toplevel):
                 previous,
                 self.library.guidance(topic, style) if self.library and enabled else "",
                 self.library.blocked() if self.library else (),
-                **({"quality": True} if quality else {}),
+                **({"quality": True} if quality or assisted else {}),
+                **({"media_context": media} if media else {}),
+                **({"reference_lessons": self.library.reference_lessons(topic, style, media)}
+                   if self.library and assisted else {}),
             )
 
         def ready(result):
@@ -625,7 +680,7 @@ class Studio(tk.Toplevel):
                             topic,
                             style,
                             pair,
-                            None if quality else index,
+                            None if quality or assisted else index,
                             event.widget.get(),
                         )
                         self.status.set("Feedback saved for future drafts.")
@@ -643,6 +698,7 @@ class Studio(tk.Toplevel):
             BATCH_SIZE,
             QUALITY_EXPERIMENT,
             QUALITY_TOPICS,
+            REFERENCE_EXPERIMENT,
             comparisons,
             record_vote,
             review_entries,
@@ -671,6 +727,11 @@ class Studio(tk.Toplevel):
         window.minsize(700, 420)
         title = label(window, "")
         title.pack(pady=12)
+        media_label = label(window, "")
+        media_label.configure(wraplength=680, justify="left")
+        if rows[0][1].get("experiment") == REFERENCE_EXPERIMENT:
+            media_label.pack(fill="x", padx=12)
+        source_control = None
         controls = tk.Frame(window, bg=BG)
         controls.pack(side="bottom", pady=(4, 14))
         label(
@@ -730,10 +791,15 @@ class Studio(tk.Toplevel):
         session_reviewed = 0
 
         def show():
+            nonlocal source_control
             remaining = [p for p in review_entries(rows) if p[-1] is None]
             stats = review_summary(rows)
             if not remaining:
-                if rows[0][1].get("experiment") == QUALITY_EXPERIMENT and len(rows) < len(QUALITY_TOPICS):
+                expected = len(QUALITY_TOPICS) if rows[0][1].get("experiment") == QUALITY_EXPERIMENT else 0
+                if rows[0][1].get("experiment") == REFERENCE_EXPERIMENT:
+                    from .reference_trial import TOPICS
+                    expected = len(TOPICS)
+                if len(rows) < expected:
                     self.status.set("Saved all available reviews. Reopen Blind test when generation finishes.")
                     window.destroy()
                     return
@@ -752,6 +818,14 @@ class Studio(tk.Toplevel):
                 window.destroy()
                 return
             path, row, index, _ = remaining[0]
+            if row.get("experiment") == REFERENCE_EXPERIMENT:
+                media_label.configure(text=row.get("media", ""))
+                if source_control:
+                    source_control.destroy()
+                source = (path.parent / row.get("media_file", "")).resolve()
+                if source.is_relative_to(path.parent.resolve()) and source.is_file() and source.suffix.lower() == ".gif":
+                    source_control = button(window, "View source clip", lambda: os.startfile(str(source)))
+                    source_control.pack(after=media_label, pady=2)
             title.configure(
                 text=f"{row['topic']} | {row['style']} | "
                 f"Batch {session_reviewed+1}/{min(BATCH_SIZE, session_reviewed+len(remaining))} "
