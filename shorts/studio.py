@@ -7,6 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
 
+from .brain import Library, STYLES, analyse, jokes
 from .render import Project, export, frames
 
 BG, PANEL, INK, PINK = "#070910", "#151f30", "#f8f9fc", "#ff0a8a"
@@ -67,6 +68,7 @@ class Studio(tk.Toplevel):
         label(self.editor, "Check rights for every asset before export. Review and upload manually.").pack()
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.busy = False
+        self.writing_tools()
 
     def page(self, name):
         frame = tk.Frame(self.tabs, bg=BG, padx=12, pady=10)
@@ -182,3 +184,96 @@ class Studio(tk.Toplevel):
             return self.status.set("Wait for the current task to finish.")
         if messagebox.askyesno("Close Studio", "Close without saving further changes?", parent=self):
             self.destroy()
+
+    def writing_tools(self):
+        self.library = None
+        self.choices = []
+        page = self.page("  Joke writer  ")
+        self.row(page, "topic", "Keyword")
+        ttk.Combobox(page, textvariable=self.fields["style"], values=STYLES,
+                     state="readonly").pack(fill="x", pady=6)
+        button(page, "Generate / regenerate three", self.generate, True).pack(anchor="w")
+        self.options = tk.Frame(page, bg=BG)
+        self.options.pack(fill="both", expand=True)
+        label(page, "Select a draft to edit both lines in Edit Short. Check originality before use.").pack()
+
+        page = self.page("  Comedy Brain  ")
+        self.saved = ttk.Combobox(page, state="readonly")
+        self.saved.pack(fill="x")
+        self.saved.bind("<<ComboboxSelected>>", self.select_study)
+        self.notes = []
+        for title in ("Describe a meme", "Humour classification", "Reusable structure", "Why it works"):
+            label(page, title).pack(anchor="w")
+            area = tk.Text(page, height=3, wrap="word", bg=PANEL, fg=INK, insertbackground=INK,
+                           font=("Segoe UI", 10), width=30, relief="flat")
+            area.pack(fill="both", expand=True)
+            self.notes.append(area)
+        line = tk.Frame(page, bg=BG)
+        line.pack(fill="x", pady=5)
+        button(line, "Analyse locally", self.study).pack(side="left")
+        label(line, "Rating").pack(side="left", padx=5)
+        self.rating = tk.StringVar(self, "3")
+        ttk.Combobox(line, textvariable=self.rating, values=(1,2,3,4,5), width=3,
+                     state="readonly").pack(side="left")
+        button(line, "Save study", self.save_study, True).pack(side="right")
+        label(page, "4–5 stars feeds the structure into new drafts. Same description updates the study.").pack()
+        try:
+            self.library = Library()
+            self.refresh()
+        except Exception as exc:
+            self.status.set(f"Library unavailable • {exc}")
+
+    def refresh(self):
+        self.records = self.library.studies()
+        self.saved.configure(values=[f"{r[4]}/5   {r[0][:65]}" for r in self.records])
+        self.saved.set("Choose a saved study")
+
+    def fill_notes(self, areas, values):
+        for area, value in zip(areas, values):
+            area.delete("1.0", "end")
+            area.insert("1.0", value)
+
+    def select_study(self, event):
+        record = self.records[self.saved.current()]
+        self.fill_notes(self.notes, record)
+        self.rating.set(record[-1])
+
+    def save_study(self):
+        try:
+            self.library.save(*(area.get("1.0", "end-1c") for area in self.notes), self.rating.get())
+            self.refresh()
+            self.status.set("Study saved locally.")
+        except Exception as exc:
+            self.status.set(str(exc))
+
+    def study(self):
+        description = self.notes[0].get("1.0", "end-1c")
+        def ready(result):
+            if description != self.notes[0].get("1.0", "end-1c"):
+                return self.status.set("Description changed. Analyse again.")
+            self.fill_notes(self.notes[1:], result)
+            self.status.set("Review the analysis and rate it before saving.")
+        self.run_task(lambda: analyse(description), ready, "Analysing with local Ollama…")
+
+    def generate(self):
+        topic, style, seconds = (self.fields[k].get() for k in ("topic", "style", "seconds"))
+        previous = [line for _, line in self.choices]
+        def work():
+            patterns = self.library.patterns() if self.library else []
+            return jokes(topic, style, seconds, patterns, previous)
+        def ready(result):
+            self.choices = result
+            for widget in self.options.winfo_children():
+                widget.destroy()
+            for pair in result:
+                choice = button(self.options, "\n".join(pair), lambda p=pair: self.use(p))
+                choice.configure(wraplength=390, anchor="w", justify="left")
+                choice.pack(fill="x", pady=4)
+            self.status.set("Choose one draft to edit.")
+        self.run_task(work, ready, "Writing with local Ollama…")
+
+    def use(self, pair):
+        self.fields["setup"].set(pair[0])
+        self.fields["punchline"].set(pair[1])
+        self.tabs.select(self.editor)
+        self.preview()

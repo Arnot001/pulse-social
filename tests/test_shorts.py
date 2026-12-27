@@ -58,3 +58,45 @@ if __name__ == "__main__":
                       "According to the vet, that’s ambitious.", topic="Performance review")
     project.save(folder / "review.json")
     verify(Project.load(folder / "review.json"), folder / "review.mp4")
+
+
+def test_study_rating_and_generation(tmp_path, monkeypatch):
+    from shorts import brain
+
+    library = brain.Library(tmp_path)
+    library.save("Source", "Dark", "Reverse expectations", "A surprise", 2)
+    assert not library.patterns()
+    library.save("Source", "Dark", "Reverse expectations", "A surprise", 5)
+    library.save("Copied", "Dark", "Copied", "A surprise", 5)
+    assert brain.Library(tmp_path).patterns() == ["Reverse expectations"]
+    prompts = []
+    def reply(prompt, schema):
+        prompts.append(prompt)
+        return [{"setup": str(i), "punchline": f"end {i}"} for i in range(3)]
+    monkeypatch.setattr(brain, "ask", reply)
+    assert len(brain.jokes("work", "Dark", 8, library.patterns())) == 3
+    assert "Reverse expectations" in prompts[0] and "Source" not in prompts[0]
+    with pytest.raises(ValueError):
+        brain.jokes("work", "Dark", 8, previous=["end 0"])
+
+
+def test_editor(tmp_path, monkeypatch):
+    import tkinter as tk
+    from shorts import studio
+
+    monkeypatch.setattr(studio, "Library", lambda: __import__("shorts.brain", fromlist=["Library"]).Library(tmp_path))
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        window = studio.Studio(root)
+        photo = tmp_path / "input.png"
+        Image.new("RGB", (300, 300), "blue").save(photo)
+        window.fields["photo"].set(str(photo))
+        window.use(("The setup", "The reveal"))
+        window.update()
+        assert window.screen.image.width() == 234
+        window.path = tmp_path / "edit.json"
+        assert window.save()
+        assert Project.load(window.path).punchline == "The reveal"
+    finally:
+        root.destroy()
