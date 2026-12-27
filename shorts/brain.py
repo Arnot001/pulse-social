@@ -3,6 +3,9 @@
 import base64
 import io
 import hashlib
+import re
+from difflib import SequenceMatcher
+from collections import Counter
 import json
 from PIL import Image, ImageOps
 import os
@@ -12,7 +15,17 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
-STYLES = ("British sarcasm", "Dark comedy", "Adult innuendo", "Absurdity", "Deadpan")
+STYLES = (
+    "British dark humour",
+    "Filthy double meanings",
+    "Gallows humour",
+    "Misdirection and reversal",
+    "British sarcasm",
+    "Dark comedy",
+    "Adult innuendo",
+    "Absurdity",
+    "Deadpan",
+)
 
 
 def api(endpoint, payload=None, timeout=8):
@@ -182,7 +195,33 @@ def analyse(description):
     )
 
 
-def jokes(topic, style, seconds, patterns=(), previous=()):
+FEEDBACK = {
+    "Brilliant": "Keep this approach",
+    "Average": "Replace familiar observations with specific surprises",
+    "Shite": "Change the premise completely",
+    "Too predictable": "Hide the twist until the very last word",
+    "Not dark enough": "Push the consequences further into dark humour",
+    "Doesn't make sense": "Make the twist logically follow from the setup",
+    "Too similar to an existing joke": "Find an unrelated premise and a fresh metaphor",
+}
+TECHNIQUES = ("misdirection", "escalation", "literal interpretation")
+
+
+def normal(text):
+    return " ".join(re.findall(r"\w+", text.casefold()))
+
+
+def similar(a, b):
+    a, b = normal(a), normal(b)
+    if not a or not b:
+        return False
+    return a == b or (
+        min(len(a), len(b)) >= 14
+        and (a in b or b in a or SequenceMatcher(None, a, b).ratio() >= 0.82)
+    )
+
+
+def jokes(topic, style, seconds, patterns=(), previous=(), guidance="", blocked=()):
     if not topic.strip():
         raise ValueError("Enter a topic first.")
     schema = {
@@ -196,7 +235,8 @@ def jokes(topic, style, seconds, patterns=(), previous=()):
         f"Each must fit a {seconds} second Short, roughly {max(6, int(seconds)*3)} words total. "
         "Use misdirection, escalation and a literal interpretation respectively. Make each punchline change the meaning of its setup. Short natural spoken lines. "
         "No existing jokes, borrowed punchlines, explanations, labels or hashtags. "
-        f"Optional highly rated techniques: {list(patterns)}. Avoid these prior endings: {list(previous)}."
+        "Use different speakers, settings and premises. Never reuse a template by swapping nouns. "
+        f"Optional highly rated techniques: {list(patterns)}. {guidance}"
     )
     for _ in range(2):
         result = ask(prompt, schema)
@@ -208,7 +248,15 @@ def jokes(topic, style, seconds, patterns=(), previous=()):
         }
         if (
             len(choices) == len(endings) == 3
-            and all(a and b and b not in previous for a, b in choices)
+            and all(
+                a and b and not any(similar(b, line) for line in (*previous, *blocked))
+                for a, b in choices
+            )
+            and not any(
+                similar(a, c) or similar(b, d)
+                for i, (a, b) in enumerate(choices)
+                for c, d in choices[:i]
+            )
             and len({a.casefold() for a, _ in choices}) == 3
         ):
             return choices
@@ -236,6 +284,9 @@ class Library:
         self.db = self.folder / "brain.db"
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS joke_feedback(
+                topic TEXT,style TEXT, setup TEXT, ending TEXT, technique TEXT, verdict TEXT,
+                PRIMARY KEY(topic,style,setup,ending))""")
             db.execute("""CREATE TABLE IF NOT EXISTS studies (
                 description TEXT PRIMARY KEY, classification TEXT, structure TEXT,
                 explanation TEXT, rating INTEGER CHECK(rating BETWEEN 1 AND 5))""")
@@ -366,9 +417,59 @@ class Library:
             if r["structure"]
         ]
 
-    def patterns(self):
-        return [
-            row[2]
-            for row in self.studies()
-            if row[4] >= 4 and row[2].casefold().strip() != row[0].casefold().strip()
-        ][:5]
+    def rate(self, topic, style, pair, index, verdict):
+        if verdict not in FEEDBACK:
+            raise ValueError("Unknown rating")
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute(
+                "INSERT OR REPLACE INTO joke_feedback VALUES (?,?,?,?,?,?)",
+                (topic, style, *pair, TECHNIQUES[index], verdict),
+            )
+
+    def guidance(self, topic, style):
+        with closing(sqlite3.connect(self.db)) as db:
+            rows = db.execute(
+                """SELECT technique,verdict FROM joke_feedback WHERE style=? OR topic=? COLLATE NOCASE
+                ORDER BY (topic=? COLLATE NOCASE) DESC,rowid DESC LIMIT 15""",
+                (style, topic, topic),
+            ).fetchall()
+        counts = Counter((FEEDBACK[v] + " for " + t) for t, v in rows)
+        return ". ".join(k for k, n in counts.most_common(4))
+
+    def blocked(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            return [
+                r[0]
+                for r in db.execute(
+                    """SELECT ending FROM joke_feedback UNION SELECT reversal FROM university
+                UNION SELECT caption FROM university"""
+                )
+                if r[0]
+            ]
+
+    def patterns(self, topic="", style=""):
+        terms = set(normal(topic + " " + style).split())
+        ranked = []
+        for r in self.records():
+            pattern = r["structure"].strip()
+            if not pattern or r["rating"] < 4 or len(pattern) > 180:
+                continue
+            if any(
+                similar(pattern, r[key])
+                for key in ("description", "caption", "reversal", "setup")
+            ):
+                continue
+            tags = " ".join(
+                r[k]
+                for k in (
+                    "description",
+                    "classification",
+                    "structure",
+                    "audience",
+                    "context",
+                    "feedback",
+                )
+            )
+            overlap = len(terms.intersection(normal(tags).split()))
+            ranked.append((overlap, r["rating"], r["id"], pattern))
+        return list(dict.fromkeys(r[-1] for r in sorted(ranked, reverse=True)))[:3]

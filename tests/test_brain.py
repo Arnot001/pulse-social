@@ -116,3 +116,35 @@ def test_batch_and_search(tmp_path):
     assert len(lib.records("note feedback")) == 1
     lib.update({"description": "Edited"}, 4, row["id"])
     assert lib.records("Edited")[0]["caption"] == "Find Me"
+
+
+def test_feedback_and_retrieval(tmp_path, monkeypatch):
+    lib = brain.Library(tmp_path)
+    lib.save("Cats at work", "Gallows", "Literal deadline", "why", 4)
+    lib.save("The seaside", "Irony", "Misread a warning", "why", 5)
+    assert lib.patterns("work", "Gallows")[0] == "Literal deadline"
+    lib.rate("work", "Gallows", ("A", "secret ending"), 0, "Too predictable")
+    lib.rate("work", "Gallows", ("B", "different ending"), 2, "Brilliant")
+    guidance = lib.guidance("work", "Gallows")
+    assert "last word" in guidance and "literal interpretation" in guidance
+    assert brain.similar(
+        "The council's lost the bloody file", "The doctor's lost the bloody file"
+    )
+
+    def echo(prompt, schema):
+        assert "secret ending" not in prompt
+        return [
+            {"setup": str(i), "punchline": line}
+            for i, line in enumerate(("secret ending", "B", "C"))
+        ]
+
+    monkeypatch.setattr(brain, "ask", echo)
+    with pytest.raises(ValueError):
+        brain.jokes(
+            "work",
+            "Gallows",
+            8,
+            lib.patterns(),
+            guidance=guidance,
+            blocked=lib.blocked(),
+        )

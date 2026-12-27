@@ -10,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
 
-from .brain import Library, STYLES, inspect_meme, thumbnail, jokes
+from .brain import FEEDBACK, Library, STYLES, inspect_meme, thumbnail, jokes
 from .render import Project, export, frames
 
 BG, PANEL, INK, PINK = "#070910", "#151f30", "#f8f9fc", "#ff0a8a"
@@ -547,19 +547,39 @@ class Studio(tk.Toplevel):
         previous = [line for _, line in self.choices]
 
         def work():
-            patterns = self.library.patterns() if self.library else []
-            return jokes(topic, style, seconds, patterns, previous)
+            patterns = self.library.patterns(topic, style) if self.library else []
+            return jokes(
+                topic,
+                style,
+                seconds,
+                patterns,
+                previous,
+                self.library.guidance(topic, style) if self.library else "",
+                self.library.blocked() if self.library else (),
+            )
 
         def ready(result):
             self.choices = result
             for widget in self.options.winfo_children():
                 widget.destroy()
-            for pair in result:
-                choice = button(
-                    self.options, "\n".join(pair), lambda p=pair: self.use(p)
+            for i, pair in enumerate(result):
+                line = tk.Frame(self.options, bg=BG)
+                line.pack(fill="both", expand=True, pady=2)
+                vote = ttk.Combobox(
+                    line, values=tuple(FEEDBACK), state="readonly", width=17
                 )
-                choice.configure(wraplength=390, anchor="w", justify="left")
-                choice.pack(fill="x", pady=4)
+                vote.set("Rate draft")
+                vote.pack(side="right")
+
+                def rated(event, pair=pair, index=i):
+                    if self.library:
+                        self.library.rate(topic, style, pair, index, event.widget.get())
+                        self.status.set("Feedback saved for future drafts.")
+
+                vote.bind("<<ComboboxSelected>>", rated)
+                choice = button(line, "\n".join(pair), lambda p=pair: self.use(p))
+                choice.configure(wraplength=325, anchor="w", justify="left")
+                choice.pack(fill="both", expand=True)
             self.status.set("Choose one draft to edit.")
 
         self.run_task(work, ready, "Writing with local Ollama…")
