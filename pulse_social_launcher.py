@@ -315,7 +315,7 @@ ambient.add_surface(backdrop)
 
 # HEADER
 header = tk.Frame(backdrop, bg=BG)
-header.pack(fill="x", padx=34, pady=(24, 10))
+header.pack(fill="x", padx=34, pady=(14, 8))
 
 brand = tk.Frame(header, bg=BG)
 brand.pack(side="left")

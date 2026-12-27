@@ -42,7 +42,9 @@ class Project:
                 if not asset.exists():
                     shutil.copyfile(source, asset)
                 data[key] = asset.relative_to(path.parent).as_posix()
-        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf8") as f:
+        with tempfile.NamedTemporaryFile(
+            "w", dir=path.parent, delete=False, encoding="utf8"
+        ) as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
         os.replace(f.name, path)
 
@@ -76,21 +78,25 @@ def caption(frame, text, centre, accent):
         body = "\n".join(lines)
         options = dict(font=font, spacing=12, align="center")
         l, t, r, b = draw.multiline_textbbox((0, 0), body, **options)
-        if r-l <= 840 and b-t <= 315:
+        if r - l <= 840 and b - t <= 315:
             break
     else:
         raise ValueError("Shorten the caption to fit the safe area.")
     x, y = 515, round(1920 * centre / 100)
-    w, h = (r-l)//2 + 36, (b-t)//2 + 30
-    draw.rounded_rectangle((x-w, y-h, x+w, y+h), 28, (9, 11, 22, 222))
-    draw.multiline_text((x-(l+r)//2, y-(b+t)//2), body, fill=accent, **options)
+    w, h = (r - l) // 2 + 36, (b - t) // 2 + 30
+    draw.rounded_rectangle((x - w, y - h, x + w, y + h), 28, (9, 11, 22, 222))
+    draw.multiline_text(
+        (x - (l + r) // 2, y - (b + t) // 2), body, fill=accent, **options
+    )
 
 
 def frames(p):
     if not p.photo or not p.setup.strip() or not p.punchline.strip():
         raise ValueError("Choose a photo and fill in both joke lines.")
     if not (2 <= p.seconds <= 60 and 0.5 <= p.reveal <= p.seconds - 0.5):
-        raise ValueError("Use 2–60 seconds and leave at least half a second on each side of the reveal.")
+        raise ValueError(
+            "Use 2–60 seconds and leave at least half a second on each side of the reveal."
+        )
     if not (15 <= p.top <= 38 and 60 <= p.bottom <= 75):
         raise ValueError("Setup centre must be 15–38%, punchline 60–75%.")
     with Image.open(p.photo) as source:
@@ -101,7 +107,7 @@ def frames(p):
         with Image.open(p.cutout) as source:
             sticker = source.convert("RGBA")
         sticker.thumbnail((420, 380))
-        last.paste(sticker, (90, 950-sticker.height//2), sticker)
+        last.paste(sticker, (90, 950 - sticker.height // 2), sticker)
     caption(last, p.punchline, p.bottom, "#ff78bc")
     return first, last
 
@@ -121,15 +127,49 @@ def export(p, output):
             frame.save(work / name)
             args += ["-loop", "1", "-framerate", "30", "-i", str(work / name)]
         if p.audio:
-            args += ["-i", str(Path(p.audio).resolve()), "-map", "2:a:0", "-af", "apad",
-                     "-c:a", "aac", "-b:a", "160k"]
+            args += [
+                "-i",
+                str(Path(p.audio).resolve()),
+                "-map",
+                "2:a:0",
+                "-af",
+                "apad",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "160k",
+            ]
         graph = f"[1:v]format=rgba,fade=t=in:st={float(p.reveal)}:d=0.2:alpha=1[b];[0:v][b]overlay[v]"
         result = work / "short.mp4"
-        args += ["-filter_complex", graph, "-map", "[v]", "-t", str(p.seconds),
-                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt",
-                 "yuv420p", "-movflags", "+faststart", "-map_metadata", "-1", str(result)]
-        process = subprocess.run(args, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        args += [
+            "-filter_complex",
+            graph,
+            "-map",
+            "[v]",
+            "-t",
+            str(p.seconds),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "18",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            "-map_metadata",
+            "-1",
+            str(result),
+        ]
+        process = subprocess.run(
+            args,
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         if process.returncode or not result.stat().st_size:
-            raise RuntimeError(process.stderr.decode(errors="replace")[-600:] or "Empty export")
+            raise RuntimeError(
+                process.stderr.decode(errors="replace")[-600:] or "Empty export"
+            )
         result.replace(output)
     return output
