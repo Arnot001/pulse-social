@@ -732,4 +732,13 @@ licence_button.pack(side="right", padx=(0, 12))
 root.protocol("WM_DELETE_WINDOW", close_all)
 ambient.start()
 poll_pdh_browser_status()
+if len(sys.argv) == 3 and sys.argv[1] == "--blind-lab":
+    def open_blind_lab():
+        open_shorts()
+        studio = getattr(root, "shorts_window", None)
+        if studio and studio.winfo_exists():
+            studio.tabs.select(studio.lab_page)
+            studio.blind(sys.argv[2])
+
+    root.after_idle(open_blind_lab)
 root.mainloop()

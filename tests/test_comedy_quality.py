@@ -104,6 +104,19 @@ class ComedyQualityTests(unittest.TestCase):
         self.assertEqual(saved["review_notes"][2], "both contrived")
         self.assertEqual(lab.review_summary(list(lab.comparisons(self.root)))["neither"], 1)
 
+    def test_stale_window_cannot_replace_saved_feedback(self):
+        path = self.root / "pair-01.json"
+        row = dict(experiment=lab.QUALITY_EXPERIMENT, votes=[None]*3)
+        stale = row.copy()
+        note = "  Test fixture\nwith punctuation!  "
+        lab.record_vote(path, row, 0, "tie", None, note=note)
+        original = path.read_bytes()
+        for state, index in ((stale, 1), (row, 0)):
+            with self.assertRaises(ValueError):
+                lab.record_vote(path, state, index, 0, None)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(json.loads(original)["review_notes"][0], note)
+
     def test_phase2_neither_still_records_rejections(self):
         path = self.root / "pair-01.json"
         row = dict(topic="work", style="Deadpan", brain=1,

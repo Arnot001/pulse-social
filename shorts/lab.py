@@ -182,6 +182,14 @@ def record_vote(path, row, index, value, library, *, publishable=(), note=""):
         raise ValueError("Neither works cannot mark either draft publishable.")
     if not 0 <= index < 3:
         raise ValueError("Invalid comparison index")
+    if row.get("experiment") == QUALITY_EXPERIMENT:
+        if path.exists():
+            current=json.loads(path.read_text(encoding="utf8"))
+            if any(current.get(k)!=row.get(k) for k in
+                   ("experiment","model","topic","seed","votes","publishable","review_notes")):
+                raise ValueError("This review changed in another window. Reopen the trial before voting.")
+        if row.get("votes",[None]*3)[index] is not None:
+            raise ValueError("A review is already saved for this comparison.")
     if value == "neither" and library and row.get("experiment") != QUALITY_EXPERIMENT:
         for group in row["sets"]:
             library.rate(
@@ -193,7 +201,7 @@ def record_vote(path, row, index, value, library, *, publishable=(), note=""):
     choices = list(row.get("publishable", [[], [], []]))
     choices[index] = publishable
     notes = list(row.get("review_notes", ["", "", ""]))
-    notes[index] = note.strip()
+    notes[index] = note
     updated = dict(row, votes=votes, publishable=choices, review_notes=notes)
     save(path, updated)
     row.update(updated)

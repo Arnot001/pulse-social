@@ -264,3 +264,53 @@ def test_incomplete_reply_uses_next_seed(monkeypatch):
     monkeypatch.setattr(brain, "ask", ask)
     assert len(brain.jokes("train", "dark", 8, seed=42)) == 3
     assert calls == [42, 43]
+
+
+def test_blind_window_layout_and_single_instance(tmp_path, monkeypatch):
+    from shorts import lab
+
+    lib = brain.Library(tmp_path)
+    monkeypatch.setattr(studio, "Library", lambda: lib)
+    for n in range(4):
+        lab.save(
+            tmp_path / f"pair-{n}.json",
+            dict(
+                topic="Test",
+                style="Test",
+                experiment=lab.QUALITY_EXPERIMENT,
+                brain=0,
+                votes=[None] * 3,
+                sets=[[["Setup", "Ending"]] * 3] * 2,
+            ),
+        )
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        win = studio.Studio(root)
+        win.geometry("830x590")
+        win.tabs.select(win.lab_page)
+        win.blind(tmp_path)
+        window = win.blind_window
+        window.geometry("700x420")
+        win.update()
+        win.blind(tmp_path)
+        assert win.blind_window is window
+
+        def widgets(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from widgets(child)
+
+        items = list(widgets(window))
+        assert any(
+            isinstance(w, tk.Label) and "Batch 1/10" in w.cget("text") for w in items
+        )
+        buttons = [w for w in items if isinstance(w, (tk.Button, tk.Checkbutton))]
+        assert len(buttons) == 6 and all(
+            w.winfo_ismapped() and w.winfo_width() >= w.winfo_reqwidth()
+            for w in buttons
+        )
+        assert any(isinstance(w, tk.Entry) and w.winfo_width() > 250 for w in items)
+        assert all(v is None for *_, v in lab.review_entries(lab.comparisons(tmp_path)))
+    finally:
+        root.destroy()
