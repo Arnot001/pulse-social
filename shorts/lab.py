@@ -71,6 +71,21 @@ def save(path, row):
     temp.replace(path)
 
 
+def record_vote(path, row, index, value, library):
+    """Each preference applies only to the two displayed drafts."""
+    if value not in (0, 1, "tie", "neither"):
+        raise ValueError("Unknown vote")
+    if value == "neither" and library:
+        for group in row["sets"]:
+            library.rate(
+                row["topic"], row["style"], group[index], index, "Neither works"
+            )
+    votes = list(row.get("votes", [None] * 3))
+    votes[index] = value
+    save(path, dict(row, votes=votes))
+    row["votes"] = votes
+
+
 def comparisons(folder):
     for path in sorted(Path(folder).glob("pair-*.json")):
         row = json.loads(path.read_text(encoding="utf8"))

@@ -198,6 +198,10 @@ def analyse(description):
 
 
 FEEDBACK = {
+    "Genuine surprise": "Keep the surprising final detail",
+    "Coherent misdirection": "Keep the logical change of meaning",
+    "Natural British dialogue": "Keep the conversational British voice",
+    "Concise punchline": "Keep the ending short and sharp",
     "Brilliant": "Keep this approach",
     "Forced wordplay": "Avoid strained idioms and abstract wordplay. Use ordinary British speech",
     "No reversal": "Never echo or negate the setup. Reveal a concrete new fact",
@@ -228,6 +232,12 @@ def similar(a, b):
     )
 
 
+def clean_line(text):
+    return re.sub(
+        r"\s*[\[(]\d+\s+words?[\])]\s*$", "", text.strip(), flags=re.I
+    ).strip()
+
+
 def draft_problem(setup, ending):
     a, b = normal(setup), normal(ending)
     if not a or not b:
@@ -237,6 +247,12 @@ def draft_problem(setup, ending):
         b,
     ):
         return "Explains the joke"
+    if b.startswith(
+        ("turns out it was just a bit", "but i was just a bit", "it was just a bit")
+    ):
+        return "Vague observation"
+    if len(b.split()) > 18:
+        return "Overlong punchline"
     if similar(a, b) or (
         len(b.split()) > 4 and len(set(b.split()) - set(a.split())) < 2
     ):
@@ -275,7 +291,8 @@ def jokes(
             prompt, schema, **({"seed": seed + attempt} if seed is not None else {})
         )
         choices = [
-            (item["setup"].strip(), item["punchline"].strip()) for item in result
+            (clean_line(item["setup"]), clean_line(item["punchline"]))
+            for item in result
         ]
         endings = {
             "".join(c for c in line.casefold() if c.isalnum()) for _, line in choices
@@ -296,7 +313,9 @@ def jokes(
         ):
             return choices
         prompt += " Recheck each twist for coherence. Retry with three completely different setups and punchlines."
-    raise ValueError("The model repeated itself. Try generating again.")
+    raise ValueError(
+        "Too few distinct, concise drafts passed the wording checks. Try again."
+    )
 
 
 DETAILS = (

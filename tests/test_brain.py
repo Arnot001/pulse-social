@@ -172,3 +172,79 @@ def test_paired_lab_resume_and_votes(tmp_path, monkeypatch):
     lab.save(path, dict(row, vote="tie"))
     lab.evaluate(tmp_path, lib)
     assert len(calls) == 60 and next(lab.comparisons(tmp_path))[1]["vote"] == "tie"
+
+
+def test_neither_is_per_pair_and_preference_is_not_approval(tmp_path):
+    from shorts import lab
+
+    lib = brain.Library(tmp_path)
+    path = tmp_path / "pair-01.json"
+    row = dict(
+        topic="work",
+        style="dark",
+        sets=[
+            [(f"{side} setup", f"{side} ending {i}") for i in range(3)] for side in "AB"
+        ],
+    )
+    lab.record_vote(path, row, 0, 1, lib)
+    assert not lib.blocked() and not lib.guidance("work", "dark")
+    lab.record_vote(path, row, 2, "neither", lib)
+    assert sorted(lib.blocked()) == ["A ending 2", "B ending 2"]
+    assert next(lab.comparisons(tmp_path))[1]["votes"] == [1, None, "neither"]
+    assert "Abandon" in lib.guidance("work", "dark")
+    assert brain.clean_line("Last bus. (2 words)") == "Last bus."
+    assert brain.draft_problem("The boss called", "The boss called.")
+    assert brain.draft_problem("A", "The joke is that he forgot")
+    assert brain.draft_problem("B", "But I was just a bit damp.")
+    lib.rate("work", "dark", ("foo", "bar"), 1, "Forced wordplay")
+    assert "strained idioms" in lib.guidance("pets", "absurd")
+
+
+def test_select_media_export(tmp_path, monkeypatch):
+    from shorts.render import Project
+    from shorts.assets import remember
+
+    lib = brain.Library(tmp_path)
+    monkeypatch.setattr(studio, "Library", lambda: lib)
+    root = tk.Tk()
+    root.withdraw()
+    photo = tmp_path / "original.png"
+    Image.new("RGB", (240, 320), "purple").save(photo)
+    remember(tmp_path, "photo", photo, "Test image")
+    choices = [("Setup " + str(i), "Twist " + str(i)) for i in range(3)]
+    monkeypatch.setattr(studio, "jokes", lambda *args: choices)
+    try:
+        win = studio.Studio(root)
+        win.geometry("830x590")
+        win.tabs.select(win.lab_page)
+        win.fields["topic"].set("office")
+        win.fields["seconds"].set(2)
+        win.fields["reveal"].set(1)
+
+        def finish():
+            end = time.monotonic() + 40
+            while win.tasks and time.monotonic() < end:
+                root.update()
+                time.sleep(0.03)
+            root.update()
+            assert not win.tasks
+
+        win.generate()
+        finish()
+        assert len(win.options.winfo_children()) == 3
+        win.use(win.choices[1])
+        assert win.tabs.select() == str(win.media_page)
+        win.shelf.selection_set(0)
+        win.reuse()
+        assert win.screen.image.width() == 234
+        win.path = tmp_path / "short.json"
+        target = tmp_path / "short.mp4"
+        monkeypatch.setattr(
+            studio.filedialog, "asksaveasfilename", lambda **kwargs: str(target)
+        )
+        win.render()
+        finish()
+        assert target.stat().st_size > 1000
+        assert Project.load(win.path).punchline == "Twist 1"
+    finally:
+        root.destroy()

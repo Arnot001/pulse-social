@@ -90,7 +90,7 @@ class Studio(tk.Toplevel):
         self.preview_box = preview = tk.Frame(self, bg=BG)
         preview.pack(side="right", padx=16)
         self.screen = tk.Label(
-            preview, text="9 : 16     /     1080 × 1920", bg=BG, fg=INK
+            preview, text="9 : 16     /     1080 Ã— 1920", bg=BG, fg=INK
         )
         self.screen.pack()
         controls = tk.Frame(preview, bg=BG)
@@ -116,7 +116,8 @@ class Studio(tk.Toplevel):
         self.row(self.editor, "audio", "Audio", "*.mp3 *.wav *.m4a *.aac")
         self.row(self.editor, "credit", "Rights / credit")
         label(
-            self.editor, "Setup 15–38%    •    Punchline 60–75%    •    Length 2–60 s"
+            self.editor,
+            "Setup 15â€“38%    â€¢    Punchline 60â€“75%    â€¢    Length 2â€“60 s",
         ).pack()
         label(
             self.editor,
@@ -158,7 +159,7 @@ class Studio(tk.Toplevel):
                     var.set(path)
 
             button(line, title, choose).pack(side="left")
-            button(line, "×", lambda: var.set("")).pack(side="right")
+            button(line, "Ã—", lambda: var.set("")).pack(side="right")
         else:
             label(line, title).pack(side="left")
         entry(line, var).pack(fill="x", expand=True, padx=8, ipady=3)
@@ -193,7 +194,7 @@ class Studio(tk.Toplevel):
             self.screen.configure(image=self.screen.image)
             if not self.tasks:
                 self.status.set(
-                    "Setup preview" if not index else "After reveal • 1080 × 1920"
+                    "Setup preview" if not index else "After reveal â€¢ 1080 Ã— 1920"
                 )
         except Exception as exc:
             self.status.set(str(exc))
@@ -267,12 +268,12 @@ class Studio(tk.Toplevel):
 
             def complete(path):
                 self.video = path
-                self.status.set(f"Ready for manual review • {path}")
+                self.status.set(f"Ready for manual review â€¢ {path}")
 
             self.run_task(
                 lambda: export(project, target),
                 complete,
-                "Rendering 1080 × 1920…",
+                "Rendering 1080 Ã— 1920â€¦",
                 "export",
             )
 
@@ -314,8 +315,21 @@ class Studio(tk.Toplevel):
             selectcolor=PANEL,
         ).pack(side="left")
         button(tools, "Blind test", self.blind).pack(side="right")
-        self.options = tk.Frame(page, bg=BG)
-        self.options.pack(fill="both", expand=True)
+        scroll = ttk.Scrollbar(page, orient="vertical")
+        canvas = tk.Canvas(
+            page, bg=BG, highlightthickness=0, yscrollcommand=scroll.set, height=160
+        )
+        scroll.configure(command=canvas.yview)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(fill="both", expand=True)
+        self.options = tk.Frame(canvas, bg=BG)
+        container = canvas.create_window(0, 0, window=self.options, anchor="nw")
+        canvas.bind(
+            "<Configure>", lambda e: canvas.itemconfigure(container, width=e.width)
+        )
+        self.options.bind(
+            "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+        )
         label(
             page,
             "Select a draft to edit both lines in Edit Short. Check originality before use.",
@@ -370,7 +384,7 @@ class Studio(tk.Toplevel):
         groups = {
             "Meme": {
                 "description": "Scene / manual description",
-                "caption": "Caption • correct any reading errors",
+                "caption": "Caption â€¢ correct any reading errors",
             },
             "Analysis": {
                 "classification": "Genre",
@@ -394,8 +408,8 @@ class Studio(tk.Toplevel):
                 "Source": {
                     "source": "Original file or source",
                     "url": "Source URL",
-                    "rights": "Rights • study only unless cleared",
-                    "metrics": "Documented popularity only • include date and source",
+                    "rights": "Rights â€¢ study only unless cleared",
+                    "metrics": "Documented popularity only â€¢ include date and source",
                 },
             }
         )
@@ -421,7 +435,7 @@ class Studio(tk.Toplevel):
             self.library = Library()
             self.refresh()
         except Exception as exc:
-            self.status.set(f"Library unavailable • {exc}")
+            self.status.set(f"Library unavailable â€¢ {exc}")
 
     def switch_view(self, event=None):
         self.preview_box.pack_forget()
@@ -446,7 +460,7 @@ class Studio(tk.Toplevel):
                 for r in self.records
             ]
         )
-        self.saved.set(f"{len(self.records)} studies • choose to open")
+        self.saved.set(f"{len(self.records)} studies â€¢ choose to open")
 
     def fill_notes(self, areas, values):
         for area, value in zip(areas, values):
@@ -464,13 +478,13 @@ class Studio(tk.Toplevel):
                 count, duplicates, errors = result
                 self.query.set("")
                 self.status.set(
-                    f"Imported {count} • {duplicates} duplicates • {len(errors)} unreadable"
+                    f"Imported {count} â€¢ {duplicates} duplicates â€¢ {len(errors)} unreadable"
                 )
 
             self.run_task(
                 lambda: self.library.import_folder(folder),
                 ready,
-                "Importing folder locally…",
+                "Importing folder locallyâ€¦",
                 "import",
             )
 
@@ -489,7 +503,10 @@ class Studio(tk.Toplevel):
             )
 
         self.run_task(
-            lambda: self.library.import_image(path), ready, "Importing study…", "import"
+            lambda: self.library.import_image(path),
+            ready,
+            "Importing studyâ€¦",
+            "import",
         )
 
     def open_record(self, record):
@@ -501,6 +518,11 @@ class Studio(tk.Toplevel):
         self.picture.image = None
         if not record:
             self.saved.set("New study")
+        else:
+            self.saved.set(
+                record.get("description", "")[:55]
+                or Path(record.get("source", "")).name
+            )
         if record.get("image"):
 
             def ready(image):
@@ -511,7 +533,7 @@ class Studio(tk.Toplevel):
             self.run_task(
                 lambda: thumbnail(record["image"], (238, 332)),
                 ready,
-                "Loading reference…",
+                "Loading referenceâ€¦",
                 ("preview", id(record)),
             )
 
@@ -537,7 +559,7 @@ class Studio(tk.Toplevel):
             values, model = result
             self.fill_notes([self.notes[k] for k in values], values.values())
             self.sections.select(1)
-            self.status.set(f"{model} • Review the caption and analysis, then save.")
+            self.status.set(f"{model} â€¢ Review the caption and analysis, then save.")
 
         self.run_task(
             lambda: inspect_meme(
@@ -547,7 +569,7 @@ class Studio(tk.Toplevel):
                 manual,
             ),
             ready,
-            "Analysing locally…",
+            "Analysing locallyâ€¦",
         )
 
     def generate(self):
@@ -595,10 +617,10 @@ class Studio(tk.Toplevel):
                 choice.pack(fill="both", expand=True)
             self.status.set("Choose one draft to edit.")
 
-        self.run_task(work, ready, "Writing with local Ollama…")
+        self.run_task(work, ready, "Writing with local Ollamaâ€¦")
 
     def blind(self):
-        from .lab import comparisons, save
+        from .lab import comparisons, record_vote
 
         folder = filedialog.askdirectory(
             parent=self, title="Choose a comparison folder"
@@ -612,7 +634,7 @@ class Studio(tk.Toplevel):
         if not rows:
             return self.status.set("No complete comparison pairs in this folder.")
         window = tk.Toplevel(self, bg=BG)
-        window.title("Joke Lab • Blind comparison")
+        window.title("Joke Lab â€¢ Blind comparison")
         window.geometry("820x560")
         title = label(window, "")
         title.pack(pady=8)
@@ -635,36 +657,33 @@ class Studio(tk.Toplevel):
             card.pack(side="left", fill="both", expand=True, padx=6)
 
         def show():
-            remaining = [pair for pair in rows if pair[1]["vote"] is None]
+            pairs = [
+                (path, row, i, v)
+                for path, row in rows
+                if row.get("vote") is None
+                for i, v in enumerate(row.get("votes", [None] * 3))
+            ]
+            remaining = [p for p in pairs if p[-1] is None]
             if not remaining:
-                wins = sum(r["vote"] == r["brain"] for _, r in rows)
-                ties = sum(r["vote"] == "tie" for _, r in rows)
-                rejected = sum(r["vote"] == "neither" for _, r in rows)
+                wins = sum(v == r["brain"] for _, r, _, v in pairs)
+                ties = sum(v == "tie" for *_, v in pairs)
+                rejected = sum(v == "neither" for *_, v in pairs)
                 self.status.set(
-                    f"Preferences only • Brain {wins}  /  baseline {len(rows)-wins-ties-rejected}  /  tied {ties} / neither {rejected}"
+                    f"Preferences only • Brain {wins} / baseline {len(pairs)-wins-ties-rejected} / tied {ties} / neither {rejected}"
                 )
                 window.destroy()
                 return
-            path, row = remaining[0]
+            path, row, index, _ = remaining[0]
             title.configure(
-                text=f"{row['topic']}  •  {row['style']}  •  {len(remaining)} left"
+                text=f"{row['topic']} • {row['style']} • {len(remaining)} left"
             )
             for card, choices in zip(cards, row["sets"]):
                 card.configure(state="normal")
-                self.fill_notes(
-                    [card], ["\n\n".join("\n".join(pair) for pair in choices)]
-                )
+                self.fill_notes([card], ["\n\n".join(choices[index])])
                 card.configure(state="disabled")
 
             def vote(value):
-                if value == "neither" and self.library:
-                    for group in row["sets"]:
-                        for i, pair in enumerate(group):
-                            self.library.rate(
-                                row["topic"], row["style"], pair, i, "Neither works"
-                            )
-                save(path, dict(row, vote=value))
-                row["vote"] = value
+                record_vote(path, row, index, value, self.library)
                 show()
 
             for w in controls.winfo_children():
@@ -684,16 +703,24 @@ class Studio(tk.Toplevel):
     def use(self, pair):
         self.fields["setup"].set(pair[0])
         self.fields["punchline"].set(pair[1])
-        self.tabs.select(self.editor)
-        self.preview()
+        if self.fields["photo"].get():
+            self.tabs.select(self.editor)
+            self.preview()
+        else:
+            self.tabs.select(self.media_page)
+            self.status.set(
+                "Draft selected. Choose a photo or return to Edit Short for manual changes."
+            )
 
     def media_tools(self):
-        page = self.page("  Media  ")
+        self.media_page = page = self.page("  Media  ")
         label(
             page,
             "Search Pexels in your browser. Check the photo licence and download manually.",
         ).pack()
         self.row(page, "topic", "Search")
+        self.row(page, "photo", "Local photo", "*.jpg *.jpeg *.png *.webp")
+        button(page, "Assemble and preview", self.assemble, True).pack()
         button(
             page,
             "Find stock photos",
@@ -728,7 +755,7 @@ class Studio(tk.Toplevel):
         page = self.page("  YouTube  ")
         label(
             page,
-            "Title, description, hashtags and tags • editable draft for manual upload",
+            "Title, description, hashtags and tags â€¢ editable draft for manual upload",
         ).pack()
         self.copy_area = tk.Text(
             page,
@@ -744,6 +771,10 @@ class Studio(tk.Toplevel):
         self.copy_area.pack(fill="both", expand=True, pady=8)
         button(page, "Generate from current joke", self.draft, True).pack(side="left")
         button(page, "Copy draft", self.copy_draft).pack(side="right")
+
+    def assemble(self):
+        self.tabs.select(self.editor)
+        self.preview()
 
     def draft(self):
         try:
@@ -762,7 +793,7 @@ class Studio(tk.Toplevel):
         self.assets = list(catalog(self.library.folder)) if self.library else []
         for item in self.assets:
             kind = "Photo" if item.photo else "Cutout"
-            self.shelf.insert("end", f"{kind}   /   {item.topic}   •   {item.credit}")
+            self.shelf.insert("end", f"{kind}   /   {item.topic}   â€¢   {item.credit}")
 
     def keep(self, kind):
         try:
