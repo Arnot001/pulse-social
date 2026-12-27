@@ -314,6 +314,11 @@ class Studio(tk.Toplevel):
             fg=INK,
             selectcolor=PANEL,
         ).pack(side="left")
+        self.quality_writer = tk.BooleanVar(self, False)
+        tk.Checkbutton(
+            tools, text="Quality trial", variable=self.quality_writer,
+            bg=BG, fg=INK, selectcolor=PANEL,
+        ).pack(side="left")
         button(tools, "Blind test", self.blind).pack(side="right")
         scroll = ttk.Scrollbar(page, orient="vertical")
         canvas = tk.Canvas(
@@ -578,10 +583,11 @@ class Studio(tk.Toplevel):
         )
         previous = [line for _, line in self.choices]
         enabled = self.use_brain.get()
+        quality = self.quality_writer.get()
 
         def work():
             patterns = (
-                self.library.patterns(topic, style) if self.library and enabled else []
+                self.library.patterns(topic, style) if self.library and enabled and not quality else []
             )
             return jokes(
                 topic,
@@ -591,6 +597,7 @@ class Studio(tk.Toplevel):
                 previous,
                 self.library.guidance(topic, style) if self.library and enabled else "",
                 self.library.blocked() if self.library else (),
+                **({"quality": True} if quality else {}),
             )
 
         def ready(result):
@@ -608,7 +615,7 @@ class Studio(tk.Toplevel):
 
                 def rated(event, pair=pair, index=i):
                     if self.library:
-                        self.library.rate(topic, style, pair, index, event.widget.get())
+                        self.library.rate(topic, style, pair, None if quality else index, event.widget.get())
                         self.status.set("Feedback saved for future drafts.")
 
                 vote.bind("<<ComboboxSelected>>", rated)
@@ -620,7 +627,7 @@ class Studio(tk.Toplevel):
         self.run_task(work, ready, "Writing with local Ollamaâ€¦")
 
     def blind(self):
-        from .lab import comparisons, record_vote
+        from .lab import BATCH_SIZE, comparisons, record_vote, review_entries, review_summary
 
         folder = filedialog.askdirectory(
             parent=self, title="Choose a comparison folder"
@@ -653,37 +660,65 @@ class Studio(tk.Toplevel):
             )
             for _ in range(2)
         ]
+        feedback = tk.Frame(window, bg=BG)
+        feedback.pack(side="bottom", fill="x", padx=10)
+        publishable = [tk.BooleanVar(window, False) for _ in range(2)]
+        for side, var in zip(("left", "right"), publishable):
+            tk.Checkbutton(
+                feedback, text=f"Would publish {side}", variable=var,
+                bg=BG, fg=INK, selectcolor=PANEL,
+            ).pack(side="left")
+        note = tk.StringVar(window)
+        label(feedback, "Why? (optional)").pack(side="left", padx=4)
+        entry(feedback, note).pack(side="left", expand=True, fill="x")
         for card in cards:
             card.pack(side="left", fill="both", expand=True, padx=6)
+        session_reviewed = 0
 
         def show():
-            pairs = [
-                (path, row, i, v)
-                for path, row in rows
-                if row.get("vote") is None
-                for i, v in enumerate(row.get("votes", [None] * 3))
-            ]
-            remaining = [p for p in pairs if p[-1] is None]
+            remaining = [p for p in review_entries(rows) if p[-1] is None]
+            stats = review_summary(rows)
             if not remaining:
-                wins = sum(v == r["brain"] for _, r, _, v in pairs)
-                ties = sum(v == "tie" for *_, v in pairs)
-                rejected = sum(v == "neither" for *_, v in pairs)
                 self.status.set(
-                    f"Preferences only • Brain {wins} / baseline {len(pairs)-wins-ties-rejected} / tied {ties} / neither {rejected}"
+                    f"Preferences: candidate {stats['candidate']} / baseline {stats['baseline']} "
+                    f"/ tied {stats['ties']} / neither {stats['neither']}. "
+                    f"Publishable marks: {stats['candidate_publishable']} vs {stats['baseline_publishable']}."
+                )
+                window.destroy()
+                return
+            if session_reviewed >= BATCH_SIZE:
+                self.status.set(
+                    f"Saved {session_reviewed} reviews. {len(remaining)} left. "
+                    "Open Blind test again for the next batch."
                 )
                 window.destroy()
                 return
             path, row, index, _ = remaining[0]
             title.configure(
-                text=f"{row['topic']} • {row['style']} • {len(remaining)} left"
+                text=f"{row['topic']} | {row['style']} | "
+                     f"Batch {session_reviewed+1}/{min(BATCH_SIZE, session_reviewed+len(remaining))} "
+                     f"| {len(remaining)} left"
             )
+            for var in publishable:
+                var.set(False)
+            note.set("")
             for card, choices in zip(cards, row["sets"]):
                 card.configure(state="normal")
                 self.fill_notes([card], ["\n\n".join(choices[index])])
                 card.configure(state="disabled")
 
             def vote(value):
-                record_vote(path, row, index, value, self.library)
+                nonlocal session_reviewed
+                try:
+                    record_vote(
+                        path, row, index, value, self.library,
+                        publishable=[i for i, var in enumerate(publishable) if var.get()],
+                        note=note.get(),
+                    )
+                except (OSError, ValueError) as exc:
+                    title.configure(text=str(exc))
+                    return
+                session_reviewed += 1
                 show()
 
             for w in controls.winfo_children():
