@@ -248,3 +248,19 @@ def test_select_media_export(tmp_path, monkeypatch):
         assert Project.load(win.path).punchline == "Twist 1"
     finally:
         root.destroy()
+
+
+def test_incomplete_reply_uses_next_seed(monkeypatch):
+    calls = []
+
+    def ask(prompt, schema, seed):
+        calls.append(seed)
+        if len(calls) == 1:
+            raise RuntimeError("incomplete") from brain.json.JSONDecodeError(
+                "bad", "", 0
+            )
+        return [{"setup": str(i), "punchline": f"reply {i}"} for i in range(3)]
+
+    monkeypatch.setattr(brain, "ask", ask)
+    assert len(brain.jokes("train", "dark", 8, seed=42)) == 3
+    assert calls == [42, 43]

@@ -6,7 +6,7 @@ import random
 import sys
 from pathlib import Path
 
-from .brain import Library, STYLES, jokes
+from .brain import Library, STYLES, jokes, clean_line
 
 TOPICS = (
     "call centres|office appraisals|flood defences|funerals|dating apps|dentists|"
@@ -43,26 +43,38 @@ def evaluate(folder, library):
             if path.exists()
             else dict(config, sets=[None, None], vote=None)
         )
-        if any(row[k] != v for k, v in config.items()):
+        if any(row[k] != v for k, v in config.items() if k != "seed"):
             raise ValueError("Model or studies changed. Start a new comparison folder.")
-        for side in range(2):
-            if row["sets"][side]:
-                continue
+        if all(row["sets"]):
+            continue
+        # Re-run both arms after a failure to keep their starting seeds paired.
+        for retry in range(3):
+            seed = row["seed"] + retry * 1000
             try:
-                row["sets"][side] = jokes(
-                    topic,
-                    style,
-                    8,
-                    patterns if side == row["brain"] else (),
-                    seed=row["seed"],
-                    blocked=library.blocked(),
-                    guidance=library.guidance(topic, style),
-                )
+                sets = [
+                    jokes(
+                        topic,
+                        style,
+                        8,
+                        patterns if side == row["brain"] else (),
+                        seed=seed,
+                        blocked=library.blocked(),
+                        guidance=library.guidance(topic, style),
+                    )
+                    for side in range(2)
+                ]
             except (ValueError, RuntimeError) as exc:
-                print(topic, side, exc, flush=True)
+                print(topic, seed, exc, flush=True)
+                if isinstance(exc, RuntimeError):
+                    raise
                 continue
-            save(path, row)
-            print(topic, side, "complete", flush=True)
+            save(path, dict(row, seed=seed, sets=sets))
+            print(topic, "complete", flush=True)
+            break
+        else:
+            raise ValueError(
+                f"No complete pair for {topic}. Review the model output before resuming."
+            )
 
 
 def save(path, row):
@@ -90,6 +102,10 @@ def comparisons(folder):
     for path in sorted(Path(folder).glob("pair-*.json")):
         row = json.loads(path.read_text(encoding="utf8"))
         if all(row["sets"]):
+            row["sets"] = [
+                [[clean_line(line) for line in pair] for pair in side]
+                for side in row["sets"]
+            ]
             yield path, row
 
 

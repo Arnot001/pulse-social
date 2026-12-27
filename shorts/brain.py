@@ -287,9 +287,15 @@ def jokes(
         f"Optional highly rated techniques: {list(patterns)}. {guidance}"
     )
     for attempt in range(4 if seed is not None else 2):
-        result = ask(
-            prompt, schema, **({"seed": seed + attempt} if seed is not None else {})
-        )
+        try:
+            result = ask(
+                prompt, schema, **({"seed": seed + attempt} if seed is not None else {})
+            )
+        except RuntimeError as exc:
+            if not isinstance(exc.__cause__, json.JSONDecodeError):
+                raise
+            prompt += " Return compact, complete JSON only."
+            continue
         choices = [
             (clean_line(item["setup"]), clean_line(item["punchline"]))
             for item in result
