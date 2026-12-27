@@ -222,6 +222,19 @@ def open_tiktok_cleanup() -> None:
         )
 
 
+def open_shorts():
+    try:
+        from shorts.studio import Studio
+        window = getattr(root, "shorts_window", None)
+        if window and window.winfo_exists():
+            window.deiconify()
+            window.lift()
+        else:
+            root.shorts_window = Studio(root)
+    except Exception as exc:
+        messagebox.showerror("Shorts Studio", str(exc), parent=root)
+
+
 def open_youtube_timing() -> None:
     try:
         from platforms.youtube.dashboard import open_dashboard
@@ -669,6 +682,7 @@ tk.Label(youtube_row, text="PLATFORM 03   /   YOUTUBE INTELLIGENCE",
          bg="#171323", fg=TEXT, font=("Segoe UI", 11, "bold")).pack(side="left")
 youtube_action = button(youtube_row, "OPEN YOUTUBE", open_youtube_timing)
 youtube_action.pack(side="right")
+button(youtube_row, "SHORTS STUDIO", open_shorts, accent=True).pack(side="right", padx=8)
 
 # FOOTER
 spacer = tk.Canvas(backdrop, bg=BG, bd=0, highlightthickness=0, height=0)

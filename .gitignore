@@ -33,3 +33,8 @@ dist/
 release/generated/
 release/output/
 release/pdh_extension/
+
+.localdeps/
+proof/
+.venv/
+.pytest_cache/

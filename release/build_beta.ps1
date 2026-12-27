@@ -95,6 +95,7 @@ $pyiArgs = @(
     "--collect-submodules", "platforms",
     "--collect-submodules", "commerce",
     "--collect-submodules", "pulse_backend",
+    "--collect-all", "imageio_ffmpeg",
     "--collect-all", "playwright",
     "--hidden-import", "pulse_social_launcher",
     "--hidden-import", "pulse_social_ui",
