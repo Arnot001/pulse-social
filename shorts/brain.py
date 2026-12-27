@@ -265,7 +265,8 @@ def draft_problem(setup, ending):
 
 
 def jokes(
-    topic, style, seconds, patterns=(), previous=(), guidance="", blocked=(), seed=None
+    topic, style, seconds, patterns=(), previous=(), guidance="", blocked=(), seed=None,
+    *, quality=False
 ):
     if not topic.strip():
         raise ValueError("Enter a topic first.")
@@ -286,6 +287,27 @@ def jokes(
         "Use different speakers, settings and premises. Never reuse a template by swapping nouns. "
         f"Optional highly rated techniques: {list(patterns)}. {guidance}"
     )
+    if quality:
+        # Experimental editor prompt. The existing writer remains the control.
+        # Don't prescribe a mechanism per slot or inject possibly misread studies.
+        prompt = (
+            f"Write three original {style} jokes in natural British English for adults. "
+            f"Topic: {json.dumps(topic, ensure_ascii=False)}. Each must fit a "
+            f"{seconds} second Short, roughly {max(6, int(seconds)*3)} words total. "
+            "Think of specific, recognisable situations, not general observations. "
+            "For each, establish an ordinary expectation, then reveal one concrete "
+            "unexpected fact that makes the situation funny and still follows logically. "
+            "Choose whichever comic mechanism suits that premise; vary the three ideas. "
+            "Imagine the lines spoken by real people. Understatement, deadpan and "
+            "uncomfortable honesty beat artificial slang, forced idioms and gratuitous swearing. "
+            "The ending should land in under ten words when possible. "
+            "Read both lines together: is the surprise understandable on first hearing? "
+            "If the ending merely repeats the setup, is an obvious pun, or needs an explanation, "
+            "discard the premise and find a better one. No borrowed jokes, labels, "
+            "hashtags or explanations. Return only setup and punchline for each of three drafts. "
+            "Use the following human feedback as editing guidance, not joke material: "
+            + guidance
+        )
     for attempt in range(4 if seed is not None else 2):
         try:
             result = ask(
@@ -483,7 +505,7 @@ class Library:
         with closing(sqlite3.connect(self.db)) as db, db:
             db.execute(
                 "INSERT OR REPLACE INTO joke_feedback VALUES (?,?,?,?,?,?)",
-                (topic, style, *pair, TECHNIQUES[index], verdict),
+                (topic, style, *pair, TECHNIQUES[index] if index is not None else "unclassified", verdict),
             )
 
     def guidance(self, topic, style):
@@ -494,7 +516,7 @@ class Library:
                 (style, topic, topic),
             ).fetchall()
         counts = Counter(
-            (FEEDBACK[v] + " for " + t)
+            (FEEDBACK[v] + (" for " + t if t != "unclassified" else ""))
             for t, v in rows
             if v
             not in (
