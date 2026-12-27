@@ -26,7 +26,8 @@ QUALITY_TOPICS = (
 )
 QUALITY_EXPERIMENT = "quality-v1"
 REFERENCE_EXPERIMENT = "reference-v1"
-HELD_OUT_EXPERIMENTS = (QUALITY_EXPERIMENT, REFERENCE_EXPERIMENT)
+REFERENCE_FULL = "reference-v2"
+HELD_OUT_EXPERIMENTS = (QUALITY_EXPERIMENT, REFERENCE_EXPERIMENT, REFERENCE_FULL)
 BATCH_SIZE = 10
 
 
@@ -224,13 +225,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder")
     parser.add_argument("--phase3", action="store_true", help="Compare the experimental comedy editor prompt.")
+    parser.add_argument("--phase4-full", action="store_true", help="Run 30 new blind storyboard comparisons.")
     parser.add_argument("--phase4", action="store_true", help="Compare reference assistance on original media.")
     parser.add_argument("--summary", action="store_true", help="Summarise saved votes without running Ollama.")
     args = parser.parse_args()
     if args.summary:
         print(json.dumps(review_summary(list(comparisons(args.folder))), indent=2))
-    elif args.phase4:
+    elif args.phase4 or args.phase4_full:
         from .reference_trial import evaluate as evaluate_reference
-        evaluate_reference(args.folder, Library())
+        evaluate_reference(args.folder, Library(), full=args.phase4_full)
     else:
         (evaluate_quality if args.phase3 else evaluate)(args.folder, Library())

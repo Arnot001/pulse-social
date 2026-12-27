@@ -91,6 +91,39 @@ REFERENCES = (
          "headline|name|weather|report|storm|reaction|fear|association|phrase|cultural"),
 )
 
+# Interpretations and staging notes for the existing paraphrases. Never infer
+# exact dialogue, facial cues or measured timestamps from a description.
+STUDY_NOTES = (
+    ("Family routines make a short wait plausible.", "Time passing becomes evidence of a permanent absence.", "Repeat the same frame before the final jump.", "", ""),
+    ("Film guessing games reward a second reading.", "The viewer supplies the misleading interpretation.", "Delay the identifying image until after the wording.", "", ""),
+    ("A familiar reading habit anchors the comparison.", "A minor ritual has become an elaborate performance.", "Cut directly from the ordinary label to the biggest movement.", "", ""),
+    ("Institutional language can carry an everyday second meaning.", "The listener believes a different authority has intervened.", "Leave a beat between the phrase and the gesture.", "A medical phrase is misunderstood; exact wording unavailable.", ""),
+    ("Documentary narration usually describes someone else.", "The observer may fit the profile.", "Let recognition build before the glance.", "", "Awkward sideways glance."),
+    ("A seasonal convention temporarily excuses the unusual.", "The comforting explanation has expired.", "Hold the scene steady while its context changes.", "", "Suspicious look upwards."),
+    ("An exceptional visit can signal an exceptional situation.", "The reassurance is no longer credible.", "Reassure first, then reveal who arrived.", "A professional offers reassurance; exact wording unavailable.", ""),
+    ("A headline can activate an unrelated shared association.", "The reaction is to the other meaning.", "Separate the headline and reaction with a hard cut.", "", "Exaggerated fear."),
+)
+for ref, (context, meaning, timing, dialogue, expression) in zip(REFERENCES, STUDY_NOTES, strict=True):
+    ref.update(context=context, implied=meaning, timing=timing,
+               dialogue=dialogue or "Not documented", expression=expression or "Not documented")
+
+EDITOR = (
+    "Think silently about what the viewer assumes BEFORE the reveal and what they infer AFTER. "
+    "Start with a plausible, specific British situation. Give the visible detail a second meaning. "
+    "If a voice already delivers the payoff, supply the missing premise, never subtitles. "
+    "Use the expression, hesitation, cut or silence as the final beat. Let the audience join the dots. "
+    "A double meaning must fit both readings; for dark humour imply the consequence. "
+    "Play sarcasm straight. For absurd escalation keep the original logic intact. "
+    "Transfer only the mechanism. Change the causal situation and source of surprise, not just nouns. "
+    "Do not include analysis, stage directions or invented dialogue in captions. "
+)
+
+def creative_guidance(rows):
+    import json
+    return EDITOR + json.dumps([{"lesson": r["lesson"][:250], "avoid": r["avoid"][:180]}
+                               for r in rows[:2]], ensure_ascii=False)
+
+
 def _words(text):
     return set(re.findall(r"[a-z0-9]+", text.casefold()))
 

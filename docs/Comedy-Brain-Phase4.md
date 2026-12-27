@@ -50,3 +50,28 @@ does not establish humour or improvement over the control. The focused suite
 passed 24 checks; full suite: 513 passed, two skipped, four known X failures,
 seven Tk setup errors in the combined run. Licence tests passed 29 in a fresh
 process (including the seven setup errors); no licensing changes.
+
+## Full Phase 4 study and review
+
+**Comedy Brain** keeps the eight educational records from Collection 001 separate from rated studies. Context and timing in this collection are editorial interpretations and suggested staging. Exact speech, expressions and measured timings are unavailable unless explicitly documented. No source footage is included.
+
+For your own studies, use **Delivery** for speech, expressions and timing. **Study lesson** sends the recorded observations to local Qwen and fills empty fields only. In **Lesson**, check the implied meaning, what would ruin the effect and the reusable principle. Save the study to keep edits. Do not put source punchlines in the principle.
+
+In **Joke Lab**, enter a topic, style and optional media cues. Set duration in Edit Short. Choose **Meme concept** to draft a caption, visual, optional dialogue, timing, interpretation and mechanism. Select the current lesson checkbox to use a reviewed lesson and caution instead of automatically chosen Collection 001 lessons. Edit the fields and save locally. Open a saved concept to resume editing. Copy caption leaves the five other fields out of the clipboard. Treat all output as a draft for human review.
+
+For 30 additional blind comparisons on ten new topics, run from the Windows checkout
+
+```powershell
+.venv\Scripts\python.exe -m shorts.lab proof\reference-v2 --phase4-full
+.venv\Scripts\python.exe pulse_social_launcher.py --blind-lab proof\reference-v2
+```
+
+The new experiment uses written storyboards with shared cues for both writers. They are visible in the blind review. There are no clips to download. The two-topic animated pilot remains accessible separately in reference-v1. Each new topic has three comparisons. Both writers receive the Phase 3 quality prompt with identical media instructions, duration, frozen feedback, blocked endings and starting seed. The assisted writer also receives new creative instructions and at most two abstract lessons. The comparison measures the combined change. Assignment is balanced by topic, with retries possible. This trial tests captions for the same supplied scene. It does not compare planning notes.
+
+Review in batches of ten. Mark each side independently if you would publish it, type a reason and choose a preference, tie or Neither works. Neither works is incompatible with a positive publication mark. Votes and reasons are stored locally in the trial folder and excluded from learning. Back up the entire folder to preserve the trial. Do not interpret technical checks or relative preferences as proof of humour.
+
+### Full trial verification
+
+Local Qwen3 4B generated all ten topic pairs. All 60 normalised draft texts were distinct, giving 30 unvoted comparisons. None of the topics matched earlier local comparison folders. All 16 files in the Phase 3 trial and two-topic pilot matched their pre-run hashes. The actual Windows interface generated a lesson and saved a six-field silent concept. The automated Windows check reopened an edited concept. The wording guard catches some literal multiword spoilers but cannot detect every paraphrase or verify comedic originality.
+
+The focused checks passed 35 tests. The full Windows suite passed 526, skipped two and reproduced the four known X smart-cleanup log assertion failures. No comparison has been judged by the software.

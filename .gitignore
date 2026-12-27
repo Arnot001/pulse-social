@@ -38,3 +38,13 @@ release/pdh_extension/
 proof/
 .venv/
 .pytest_cache/
+
+# Local study sources, SQLite sidecars and blind trial material
+private-references/
+*.sqlite
+*.sqlite3
+*.db-journal
+reference-config.json
+quality-config.json
+pair-*.json
+*.concept.json

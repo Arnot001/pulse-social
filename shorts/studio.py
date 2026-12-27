@@ -1,4 +1,6 @@
 import os
+import json
+from .brain import CONCEPT_FIELDS, concept, study_lesson
 from pathlib import Path
 import tkinter as tk
 import webbrowser
@@ -329,6 +331,7 @@ class Studio(tk.Toplevel):
         self.reference_assist = tk.BooleanVar(self, False)
         tk.Checkbutton(reference_line, text="Reference assist", variable=self.reference_assist,
                        bg=BG, fg=INK, selectcolor=PANEL).pack(side="left")
+        button(reference_line, "Meme concept", self.concept_editor, True).pack(side="right")
         self.media_description = tk.StringVar(self)
         label(reference_line, "Media cues / dialogue").pack(side="left", padx=4)
         entry(reference_line, self.media_description).pack(side="left", fill="x", expand=True, ipady=3)
@@ -377,7 +380,10 @@ class Studio(tk.Toplevel):
         )
         self.saved = ttk.Combobox(page, state="readonly")
         self.saved.pack(fill="x", pady=3)
-        button(page, "Established references (study only)", self.show_educational_references).pack(anchor="w")
+        actions = tk.Frame(page, bg=BG)
+        actions.pack(fill="x")
+        button(actions, "Established references (study only)", self.show_educational_references).pack(side="left")
+        button(actions, "Study lesson", self.analyse_lesson).pack(side="right")
         self.saved.bind(
             "<<ComboboxSelected>>",
             lambda e: self.open_record(self.records[self.saved.current()]),
@@ -422,6 +428,16 @@ class Studio(tk.Toplevel):
                     "audience": "Audience",
                     "context": "Cultural context",
                     "feedback": "Your feedback",
+                },
+                "Delivery": {
+                    "dialogue": "Spoken dialogue / voiceover",
+                    "expression": "Facial expressions and reactions",
+                    "timing": "Timing and delivery",
+                },
+                "Lesson": {
+                    "implied": "Unspoken meaning",
+                    "avoid": "What would ruin it",
+                    "lesson": "Reusable creative lesson",
                 },
                 "Source": {
                     "source": "Original file or source",
@@ -469,6 +485,9 @@ class Studio(tk.Toplevel):
         selector = ttk.Combobox(window, state="readonly")
         selector.pack(fill="x", padx=12, pady=5)
         viewer = tk.Text(window, wrap="word", bg=PANEL, fg=INK, font=("Segoe UI", 11))
+        bar = ttk.Scrollbar(window,command=viewer.yview)
+        bar.pack(side="right",fill="y")
+        viewer.configure(yscrollcommand=bar.set)
         viewer.pack(fill="both", expand=True, padx=12, pady=8)
         rows = []
 
@@ -478,7 +497,7 @@ class Studio(tk.Toplevel):
             viewer.delete("1.0", "end")
             if 0 <= index < len(rows):
                 row = rows[index]
-                for key in ("title", "caption", "visual", "expectation", "payoff",
+                for key in ("title", "caption", "visual", "dialogue", "expression", "context", "expectation", "payoff", "implied", "timing",
                             "explanation", "mechanisms", "lesson", "avoid", "source", "rights"):
                     value = row[key]
                     viewer.insert("end", f"{key.title()}: " + (", ".join(value) if isinstance(value, list) else value) + "\n\n")
@@ -631,6 +650,168 @@ class Studio(tk.Toplevel):
             "Analysing locally…",
         )
 
+    def analyse_lesson(self):
+        before = self.values()
+        record = self.current
+
+        def ready(result):
+            if record is not self.current or before != self.values():
+                return self.status.set("Study changed. Analyse again.")
+            for key, value in result.items():
+                if not before[key].strip():
+                    self.fill_notes([self.notes[key]], [value])
+            self.sections.select(5)
+            self.status.set(
+                "Review the suggested lesson before saving. Existing notes were kept."
+            )
+
+        self.run_task(
+            lambda: study_lesson(before),
+            ready,
+            "Studying how the reveal works locally...",
+        )
+
+    def concept_editor(self):
+        existing = getattr(self, "concept_window", None)
+        if existing and existing.winfo_exists():
+            existing.lift()
+            return
+        self.concept_window = win = tk.Toplevel(self, bg=BG)
+        win.title("Meme concept | Reference assist")
+        win.geometry("740x620")
+        win.minsize(650, 520)
+        bar = tk.Frame(win, bg=BG)
+        bar.pack(fill="x", side="bottom", padx=10, pady=6)
+        status = tk.StringVar(
+            win, "Uses the topic, style, duration and optional media cues in Joke Lab."
+        )
+        tk.Label(win, textvariable=status, bg=PANEL, fg=INK, wraplength=620).pack(
+            side="bottom", fill="x"
+        )
+        use_lesson = tk.BooleanVar(win, False)
+        tk.Checkbutton(
+            win,
+            text="Use the current Comedy Brain lesson and caution instead of automatic selection",
+            variable=use_lesson,
+            bg=BG,
+            fg=INK,
+            selectcolor=PANEL,
+        ).pack(anchor="w", padx=10)
+        fields = {}
+        for k, title in CONCEPT_FIELDS.items():
+            label(win, title).pack(anchor="w", padx=12)
+            area = tk.Text(
+                win,
+                wrap="word",
+                bg=PANEL,
+                fg=INK,
+                insertbackground=INK,
+                font=("Segoe UI", 11),
+                width=35,
+                height=2,
+                relief="flat",
+            )
+            area.pack(fill="both", expand=True, padx=12, pady=(0, 4))
+            fields[k] = area
+
+        def current():
+            return {k: a.get("1.0", "end-1c") for k, a in fields.items()}
+
+        def display(data):
+            self.fill_notes(fields.values(), [data[k] for k in fields])
+
+        def write():
+            from .lab import save
+
+            path = filedialog.asksaveasfilename(
+                parent=win,
+                defaultextension=".concept.json",
+                filetypes=[("Meme concept", "*.json")],
+            )
+            if path:
+                try:
+                    save(Path(path), dict(concept=current()))
+                    status.set("Concept saved locally.")
+                except OSError as exc:
+                    status.set(str(exc))
+
+        def read():
+            path = filedialog.askopenfilename(
+                parent=win, filetypes=[("Meme concept", "*.json")]
+            )
+            if path:
+                try:
+                    display(
+                        json.loads(Path(path).read_text(encoding="utf8"))["concept"]
+                    )
+                    status.set("Edit any field or copy the caption.")
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    status.set(str(exc))
+
+        def generate():
+            if "ai" in self.tasks:
+                status.set("Wait for the current local job to finish.")
+                return
+            inputs = [self.fields[k].get() for k in ("topic", "style", "seconds")]
+            media = self.media_description.get()
+            before = current()
+            selected = None
+            if use_lesson.get():
+                study = self.values()
+                selected = {k: study[k] for k in ("lesson", "avoid")}
+                if not selected["lesson"].strip():
+                    return status.set("Enter a lesson in Comedy Brain first.")
+                from .brain import similar
+
+                if any(
+                    similar(value, study[k])
+                    for value in selected.values()
+                    for k in ("caption", "reversal", "dialogue", "description")
+                ):
+                    return status.set(
+                        "Rewrite the lesson as a general technique without the example."
+                    )
+
+            def work():
+                try:
+                    return (
+                        concept(
+                            *inputs,
+                            media,
+                            library=self.library,
+                            previous=before["caption"],
+                            selected=selected,
+                        ),
+                        None,
+                    )
+                except Exception as exc:
+                    return None, str(exc)
+
+            def ready(result):
+                if not win.winfo_exists():
+                    return
+                data, error = result
+                if error:
+                    status.set(error)
+                elif current() != before:
+                    status.set("Edits preserved. Generate again when ready.")
+                else:
+                    display(data)
+                    status.set(
+                        "Review the timing and implied meaning. Only the caption is copied."
+                    )
+                self.status.set(status.get())
+
+            status.set("Writing with local Qwen...")
+            self.run_task(work,ready,status.get())
+
+        def copy():
+            self.clipboard_clear()
+            self.clipboard_append(current()["caption"])
+            status.set("Caption copied. Production notes remain private.")
+        for name,action in [("Generate / retry",generate),("Open",read),("Save as",write),("Copy caption",copy)]:
+            button(bar,name,action,action==generate).pack(side="left",padx=4)
+
     def generate(self):
         topic, style, seconds = (
             self.fields[k].get() for k in ("topic", "style", "seconds")
@@ -699,6 +880,7 @@ class Studio(tk.Toplevel):
             QUALITY_EXPERIMENT,
             QUALITY_TOPICS,
             REFERENCE_EXPERIMENT,
+            REFERENCE_FULL,
             comparisons,
             record_vote,
             review_entries,
@@ -729,7 +911,7 @@ class Studio(tk.Toplevel):
         title.pack(pady=12)
         media_label = label(window, "")
         media_label.configure(wraplength=680, justify="left")
-        if rows[0][1].get("experiment") == REFERENCE_EXPERIMENT:
+        if rows[0][1].get("experiment") in (REFERENCE_EXPERIMENT, REFERENCE_FULL):
             media_label.pack(fill="x", padx=12)
         source_control = None
         controls = tk.Frame(window, bg=BG)
@@ -799,6 +981,9 @@ class Studio(tk.Toplevel):
                 if rows[0][1].get("experiment") == REFERENCE_EXPERIMENT:
                     from .reference_trial import TOPICS
                     expected = len(TOPICS)
+                if rows[0][1].get("experiment") == REFERENCE_FULL:
+                    from .reference_trial import SCENES
+                    expected = len(SCENES)
                 if len(rows) < expected:
                     self.status.set("Saved all available reviews. Reopen Blind test when generation finishes.")
                     window.destroy()
@@ -818,7 +1003,7 @@ class Studio(tk.Toplevel):
                 window.destroy()
                 return
             path, row, index, _ = remaining[0]
-            if row.get("experiment") == REFERENCE_EXPERIMENT:
+            if row.get("experiment") in (REFERENCE_EXPERIMENT, REFERENCE_FULL):
                 media_label.configure(text=row.get("media", ""))
                 if source_control:
                     source_control.destroy()
