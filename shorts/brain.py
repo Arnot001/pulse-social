@@ -127,11 +127,19 @@ def inspect_meme(path="", description="", caption="", manual=False):
         "or leave it blank if absent. Classify humour genre. Structure must be a short abstract "
         "comedic mechanism without names, story details or quoted text. In visual, identify concrete "
         "visible clues. In explanation connect the actual caption to specific visual evidence and explain "
-        "the unexpected meaning. Do not invent unseen details. Keep each answer concise. "
+        "the unexpected meaning. State the setup, likely expectation and reversal separately. Do not invent unseen details. Keep each answer concise. "
         + json.dumps(dict(description=description, caption=caption))
     )
-    result = ask(prompt, fields(*ANALYSIS), model=model, image=path if model else None)
-    data = {key: result[key].strip() for key in ANALYSIS}
+    result = ask(
+        prompt,
+        fields(*ANALYSIS, "setup", "expectation", "reversal"),
+        model=model,
+        image=path if model else None,
+    )
+    data = {
+        key: result[key].strip()
+        for key in (*ANALYSIS, "setup", "expectation", "reversal")
+    }
     if description.strip():
         data["description"] = description
     if caption.strip():
@@ -208,6 +216,19 @@ def jokes(topic, style, seconds, patterns=(), previous=()):
     raise ValueError("The model repeated itself. Try generating again.")
 
 
+DETAILS = (
+    "setup",
+    "expectation",
+    "reversal",
+    "audience",
+    "context",
+    "url",
+    "rights",
+    "metrics",
+    "feedback",
+)
+
+
 class Library:
     def __init__(self, folder=None):
         self.folder = Path(folder or Path.home() / "Pulse Social" / "Studio")
@@ -231,7 +252,28 @@ class Library:
                     SELECT description,classification,structure,explanation,rating FROM studies ORDER BY rowid"""
                 )
 
-    def import_image(self, path):
+            columns = {row[1] for row in db.execute("PRAGMA table_info(university)")}
+            for key in DETAILS:
+                if key not in columns:
+                    db.execute(
+                        f"ALTER TABLE university ADD COLUMN {key} TEXT DEFAULT ''"
+                    )
+
+    def import_folder(self, folder):
+        count = duplicates = 0
+        errors = []
+        for path in sorted(Path(folder).iterdir()):
+            if path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+                continue
+            try:
+                _, new = self.import_image(path, report=True)
+                count += int(new)
+                duplicates += int(not new)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                errors.append(path.name)
+        return count, duplicates, errors
+
+    def import_image(self, path, report=False):
         path = Path(path)
         with path.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -245,16 +287,18 @@ class Library:
 
             shutil.copyfile(path, target)
         with closing(sqlite3.connect(self.db)) as db, db:
-            db.execute(
+            cursor = db.execute(
                 """INSERT OR IGNORE INTO university(description,classification,structure,explanation,
                 rating,image,source,digest) VALUES ('','','','',3,?,?,?)""",
                 (str(target), str(path.resolve()), digest),
             )
-            return db.execute(
+            identity = db.execute(
                 "SELECT id FROM university WHERE digest=?", (digest,)
             ).fetchone()[0]
 
-    def records(self):
+            return (identity, cursor.rowcount == 1) if report else identity
+
+    def records(self, query=""):
         with closing(sqlite3.connect(self.db)) as db:
             db.row_factory = sqlite3.Row
             return [
@@ -262,12 +306,13 @@ class Library:
                 for row in db.execute(
                     "SELECT * FROM university ORDER BY rating DESC,id DESC"
                 )
+                if query.casefold() in " ".join(str(v) for v in row).casefold()
             ]
 
     def update(self, values, rating, identity=None):
-        keys = ANALYSIS
+        keys = [k for k in (*ANALYSIS, *DETAILS, "source") if k in values]
         data = [values.get(k, "") for k in keys]
-        if not identity and not data[0].strip():
+        if not identity and not values.get("description", "").strip():
             raise ValueError("Describe the meme first.")
         with closing(sqlite3.connect(self.db)) as db, db:
             if identity:

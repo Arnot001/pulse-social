@@ -327,8 +327,15 @@ class Studio(tk.Toplevel):
         bar.pack(fill="x")
         button(bar, "Import image", self.import_reference, True).pack(side="left")
         button(bar, "New", lambda: self.open_record({})).pack(side="left")
-        self.saved = ttk.Combobox(bar, state="readonly")
-        self.saved.pack(side="left", fill="x", expand=True)
+        button(bar, "Folder", self.import_folder).pack(side="left")
+        self.query = tk.StringVar(self)
+        entry(bar, self.query).pack(side="right", fill="x", expand=True, ipady=4)
+        label(bar, "Search").pack(side="left")
+        self.query.trace_add(
+            "write", lambda *args: self.refresh() if self.library else None
+        )
+        self.saved = ttk.Combobox(page, state="readonly")
+        self.saved.pack(fill="x", pady=3)
         self.saved.bind(
             "<<ComboboxSelected>>",
             lambda e: self.open_record(self.records[self.saved.current()]),
@@ -362,6 +369,26 @@ class Studio(tk.Toplevel):
                 "explanation": "Why it works",
             },
         }
+        groups.update(
+            {
+                "Beats": {
+                    "setup": "Setup",
+                    "expectation": "Expectation",
+                    "reversal": "Punchline / reversal",
+                },
+                "Context": {
+                    "audience": "Audience",
+                    "context": "Cultural context",
+                    "feedback": "Your feedback",
+                },
+                "Source": {
+                    "source": "Original file or source",
+                    "url": "Source URL",
+                    "rights": "Rights • study only unless cleared",
+                    "metrics": "Documented popularity only • include date and source",
+                },
+            }
+        )
         for name, group in groups.items():
             section = tk.Frame(self.sections, bg=BG)
             self.sections.add(section, text=name)
@@ -402,14 +429,14 @@ class Studio(tk.Toplevel):
         )
 
     def refresh(self):
-        self.records = self.library.records()
+        self.records = self.library.records(self.query.get().strip())
         self.saved.configure(
             values=[
                 f"{r['rating']}/5   {r['description'][:55] or Path(r['source']).name}"
                 for r in self.records
             ]
         )
-        self.saved.set("Choose a saved study")
+        self.saved.set(f"{len(self.records)} studies • choose to open")
 
     def fill_notes(self, areas, values):
         for area, value in zip(areas, values):
@@ -419,6 +446,24 @@ class Studio(tk.Toplevel):
     def values(self):
         return {k: a.get("1.0", "end-1c") for k, a in self.notes.items()}
 
+    def import_folder(self):
+        folder = filedialog.askdirectory(parent=self)
+        if folder:
+
+            def ready(result):
+                count, duplicates, errors = result
+                self.query.set("")
+                self.status.set(
+                    f"Imported {count} • {duplicates} duplicates • {len(errors)} unreadable"
+                )
+
+            self.run_task(
+                lambda: self.library.import_folder(folder),
+                ready,
+                "Importing folder locally…",
+                "import",
+            )
+
     def import_reference(self):
         path = filedialog.askopenfilename(
             parent=self, filetypes=[("Meme", "*.png *.jpg *.jpeg *.webp")]
@@ -427,7 +472,7 @@ class Studio(tk.Toplevel):
             return
 
         def ready(identity):
-            self.refresh()
+            self.query.set("")
             self.open_record(next(r for r in self.records if r["id"] == identity))
             self.status.set(
                 "Reference ready. Analyse image or describe it and choose Use text."

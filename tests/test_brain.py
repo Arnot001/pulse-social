@@ -29,7 +29,7 @@ def test_migration_and_manual_fallback(tmp_path, monkeypatch):
 
     def reply(prompt, schema, **kwargs):
         assert kwargs["image"] is None and "skeleton" in prompt
-        return {k: k for k in brain.ANALYSIS}
+        return {k: k for k in (*brain.ANALYSIS, "setup", "expectation", "reversal")}
 
     monkeypatch.setattr(brain, "ask", reply)
     result, model = brain.inspect_meme("photo.jpg", "skeleton", "On hold", True)
@@ -48,7 +48,11 @@ def test_image_and_capabilities(tmp_path, monkeypatch):
         if endpoint == "show":
             return {"capabilities": ["vision"] if payload["model"] == "local" else []}
         assert payload["model"] == "local" and payload["images"][0].startswith("iVBOR")
-        return {"response": brain.json.dumps({k: k for k in brain.ANALYSIS})}
+        return {
+            "response": brain.json.dumps(
+                {k: k for k in (*brain.ANALYSIS, "setup", "expectation", "reversal")}
+            )
+        }
 
     monkeypatch.setattr(brain, "api", api)
     data, model = brain.inspect_meme(file)
@@ -64,7 +68,12 @@ def test_reference_ui(tmp_path, monkeypatch):
     Image.new("RGB", (400, 300), "orange").save(photo)
     monkeypatch.setattr(studio.filedialog, "askopenfilename", lambda **kw: str(photo))
     monkeypatch.setattr(
-        studio, "inspect_meme", lambda *args: ({k: k for k in brain.ANALYSIS}, "model")
+        studio,
+        "inspect_meme",
+        lambda *args: (
+            {k: k for k in (*brain.ANALYSIS, "setup", "expectation", "reversal")},
+            "model",
+        ),
     )
     try:
         win = studio.Studio(root)
@@ -87,3 +96,23 @@ def test_reference_ui(tmp_path, monkeypatch):
         assert win.reference.winfo_manager() == "pack"
     finally:
         root.destroy()
+
+
+def test_batch_and_search(tmp_path):
+    source = tmp_path / "memes"
+    source.mkdir()
+    for name, color in [("a", "red"), ("b", "navy"), ("copy", "red")]:
+        Image.new("RGB", (60, 60), color).save(source / (name + ".png"))
+    (source / "bad.jpg").write_bytes(b"no")
+    lib = brain.Library(tmp_path)
+    assert lib.import_folder(source) == (2, 1, ["bad.jpg"])
+    row = lib.records()[0]
+    data = {key: "note " + key for key in brain.DETAILS if key != "metrics"}
+    lib.update(dict(data, description="Sample", caption="Find Me"), 5, row["id"])
+    assert lib.import_folder(source) == (0, 3, ["bad.jpg"])
+    (saved,) = brain.Library(tmp_path).records("find ME")
+    assert saved["rating"] == 5 and saved["metrics"] == ""
+    assert all(saved[k] == v for k, v in data.items())
+    assert len(lib.records("note feedback")) == 1
+    lib.update({"description": "Edited"}, 4, row["id"])
+    assert lib.records("Edited")[0]["caption"] == "Find Me"
