@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import tkinter as tk
 import webbrowser
 from urllib.parse import quote
@@ -9,7 +10,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import ImageTk
 
-from .brain import Library, STYLES, analyse, jokes
+from .brain import Library, STYLES, inspect_meme, thumbnail, jokes
 from .render import Project, export, frames
 
 BG, PANEL, INK, PINK = "#070910", "#151f30", "#f8f9fc", "#ff0a8a"
@@ -86,7 +87,7 @@ class Studio(tk.Toplevel):
             padx=15,
             pady=8,
         ).pack(side="bottom", fill="x")
-        preview = tk.Frame(self, bg=BG)
+        self.preview_box = preview = tk.Frame(self, bg=BG)
         preview.pack(side="right", padx=16)
         self.screen = tk.Label(
             preview, text="9 : 16     /     1080 × 1920", bg=BG, fg=INK
@@ -311,34 +312,32 @@ class Studio(tk.Toplevel):
         ).pack()
 
         page = self.page("  Comedy Brain  ")
-        self.saved = ttk.Combobox(page, state="readonly")
-        self.saved.pack(fill="x")
-        self.saved.bind("<<ComboboxSelected>>", self.select_study)
-        self.notes = []
-        for title in (
-            "Describe a meme",
-            "Humour classification",
-            "Reusable structure",
-            "Why it works",
-        ):
-            label(page, title).pack(anchor="w")
-            area = tk.Text(
-                page,
-                height=3,
-                wrap="word",
-                bg=PANEL,
-                fg=INK,
-                insertbackground=INK,
-                font=("Segoe UI", 10),
-                width=30,
-                relief="flat",
-            )
-            area.pack(fill="both", expand=True)
-            self.notes.append(area)
+        self.brain_page = page
+        self.reference = tk.Frame(self, bg=BG, width=246)
+        self.reference.pack_propagate(False)
+        label(self.reference, "STUDY ONLY").pack(pady=8)
+        self.picture = tk.Label(
+            self.reference, bg=BG, fg=INK, text="Import a meme or describe it."
+        )
+        self.picture.pack(expand=True)
+        label(self.reference, "No vision? Describe it and use text.").pack(pady=8)
+        self.tabs.bind("<<NotebookTabChanged>>", self.switch_view)
+        self.current = {}
+        bar = tk.Frame(page, bg=BG)
+        bar.pack(fill="x")
+        button(bar, "Import image", self.import_reference, True).pack(side="left")
+        button(bar, "New", lambda: self.open_record({})).pack(side="left")
+        self.saved = ttk.Combobox(bar, state="readonly")
+        self.saved.pack(side="left", fill="x", expand=True)
+        self.saved.bind(
+            "<<ComboboxSelected>>",
+            lambda e: self.open_record(self.records[self.saved.current()]),
+        )
         line = tk.Frame(page, bg=BG)
-        line.pack(fill="x", pady=5)
-        button(line, "Analyse locally", self.study).pack(side="left")
-        label(line, "Rating").pack(side="left", padx=5)
+        line.pack(side="bottom", fill="x", pady=4)
+        button(line, "Analyse image", self.study).pack(side="left")
+        button(line, "Use text", lambda: self.study(True)).pack(side="left")
+        label(line, "Stars").pack(side="left")
         self.rating = tk.StringVar(self, "3")
         ttk.Combobox(
             line,
@@ -348,19 +347,68 @@ class Studio(tk.Toplevel):
             state="readonly",
         ).pack(side="left")
         button(line, "Save study", self.save_study, True).pack(side="right")
-        label(
-            page,
-            "4–5 stars feeds the structure into new drafts. Same description updates the study.",
-        ).pack()
+        self.notes = {}
+        self.sections = ttk.Notebook(page)
+        self.sections.pack(fill="both", expand=True, pady=4)
+        groups = {
+            "Meme": {
+                "description": "Scene / manual description",
+                "caption": "Caption • correct any reading errors",
+            },
+            "Analysis": {
+                "classification": "Genre",
+                "structure": "Comedic mechanism",
+                "visual": "Visual contribution",
+                "explanation": "Why it works",
+            },
+        }
+        for name, group in groups.items():
+            section = tk.Frame(self.sections, bg=BG)
+            self.sections.add(section, text=name)
+            for key, title in group.items():
+                label(section, title).pack(anchor="w")
+                area = tk.Text(
+                    section,
+                    height=1 if key == "classification" else 2,
+                    wrap="word",
+                    bg=PANEL,
+                    fg=INK,
+                    insertbackground=INK,
+                    font=("Segoe UI", 10),
+                    width=28,
+                    relief="flat",
+                )
+                area.pack(fill="both", expand=True)
+                self.notes[key] = area
         try:
             self.library = Library()
             self.refresh()
         except Exception as exc:
             self.status.set(f"Library unavailable • {exc}")
 
+    def switch_view(self, event=None):
+        self.preview_box.pack_forget()
+        self.reference.pack_forget()
+        box = (
+            self.reference
+            if self.tabs.select() == str(self.brain_page)
+            else self.preview_box
+        )
+        box.pack(
+            side="right",
+            padx=12,
+            before=self.tabs,
+            fill="y" if box == self.reference else "none",
+        )
+
     def refresh(self):
-        self.records = self.library.studies()
-        self.saved.configure(values=[f"{r[4]}/5   {r[0][:65]}" for r in self.records])
+        self.records = self.library.records()
+        self.saved.configure(
+            values=[
+                f"{r['rating']}/5   {r['description'][:55] or Path(r['source']).name}"
+                for r in self.records
+            ]
+        )
         self.saved.set("Choose a saved study")
 
     def fill_notes(self, areas, values):
@@ -368,32 +416,83 @@ class Studio(tk.Toplevel):
             area.delete("1.0", "end")
             area.insert("1.0", value)
 
-    def select_study(self, event):
-        record = self.records[self.saved.current()]
-        self.fill_notes(self.notes, record)
-        self.rating.set(record[-1])
+    def values(self):
+        return {k: a.get("1.0", "end-1c") for k, a in self.notes.items()}
+
+    def import_reference(self):
+        path = filedialog.askopenfilename(
+            parent=self, filetypes=[("Meme", "*.png *.jpg *.jpeg *.webp")]
+        )
+        if not path:
+            return
+
+        def ready(identity):
+            self.refresh()
+            self.open_record(next(r for r in self.records if r["id"] == identity))
+            self.status.set(
+                "Reference ready. Analyse image or describe it and choose Use text."
+            )
+
+        self.run_task(
+            lambda: self.library.import_image(path), ready, "Importing study…", "import"
+        )
+
+    def open_record(self, record):
+        self.current = record
+        self.fill_notes(self.notes.values(), [record.get(k, "") for k in self.notes])
+        self.rating.set(record.get("rating", 3))
+        self.sections.select(0)
+        self.picture.configure(image="", text="Import a meme or describe it.")
+        self.picture.image = None
+        if not record:
+            self.saved.set("New study")
+        if record.get("image"):
+
+            def ready(image):
+                if self.current is record:
+                    self.picture.image = ImageTk.PhotoImage(image, master=self)
+                    self.picture.configure(image=self.picture.image)
+
+            self.run_task(
+                lambda: thumbnail(record["image"], (238, 332)),
+                ready,
+                "Loading reference…",
+                ("preview", id(record)),
+            )
 
     def save_study(self):
         try:
-            self.library.save(
-                *(area.get("1.0", "end-1c") for area in self.notes), self.rating.get()
+            data = self.values()
+            identity = self.library.update(
+                data, self.rating.get(), self.current.get("id")
             )
+            self.current.update(data, id=identity)
             self.refresh()
             self.status.set("Study saved locally.")
         except Exception as exc:
             self.status.set(str(exc))
 
-    def study(self):
-        description = self.notes[0].get("1.0", "end-1c")
+    def study(self, manual=False):
+        record = self.current
+        before = self.values()
 
         def ready(result):
-            if description != self.notes[0].get("1.0", "end-1c"):
-                return self.status.set("Description changed. Analyse again.")
-            self.fill_notes(self.notes[1:], result)
-            self.status.set("Review the analysis and rate it before saving.")
+            if record is not self.current or before != self.values():
+                return self.status.set("Study changed. Analyse again.")
+            values, model = result
+            self.fill_notes([self.notes[k] for k in values], values.values())
+            self.sections.select(1)
+            self.status.set(f"{model} • Review the caption and analysis, then save.")
 
         self.run_task(
-            lambda: analyse(description), ready, "Analysing with local Ollama…"
+            lambda: inspect_meme(
+                record.get("image", ""),
+                before["description"],
+                before["caption"],
+                manual,
+            ),
+            ready,
+            "Analysing locally…",
         )
 
     def generate(self):

@@ -1,0 +1,89 @@
+import sqlite3
+import time
+import tkinter as tk
+
+import pytest
+from PIL import Image
+
+from shorts import brain, studio
+
+
+def test_migration_and_manual_fallback(tmp_path, monkeypatch):
+    with sqlite3.connect(tmp_path / "brain.db") as db:
+        db.execute(
+            "CREATE TABLE studies(description TEXT PRIMARY KEY, classification TEXT,structure TEXT, explanation TEXT,rating INTEGER)"
+        )
+        db.execute("INSERT INTO studies VALUES ('old','genre','pattern','why',5)")
+    lib = brain.Library(tmp_path)
+    assert brain.Library(tmp_path).patterns() == ["pattern"]
+    monkeypatch.setattr(
+        brain,
+        "api",
+        lambda endpoint, *a: {
+            "models": [{"name": "qwen3:4b"}],
+            "capabilities": ["completion"],
+        },
+    )
+    with pytest.raises(ValueError, match="Use text"):
+        brain.inspect_meme("photo.jpg")
+
+    def reply(prompt, schema, **kwargs):
+        assert kwargs["image"] is None and "skeleton" in prompt
+        return {k: k for k in brain.ANALYSIS}
+
+    monkeypatch.setattr(brain, "ask", reply)
+    result, model = brain.inspect_meme("photo.jpg", "skeleton", "On hold", True)
+    assert result["description"] == "skeleton" and model == "Manual description"
+    lib.update(result, 4)
+    assert len(brain.Library(tmp_path).records()) == 2
+
+
+def test_image_and_capabilities(tmp_path, monkeypatch):
+    file = tmp_path / "test.png"
+    Image.new("RGB", (90, 60), "navy").save(file)
+
+    def api(endpoint, payload=None, timeout=1):
+        if endpoint == "tags":
+            return {"models": [{"name": "plain"}, {"name": "local"}]}
+        if endpoint == "show":
+            return {"capabilities": ["vision"] if payload["model"] == "local" else []}
+        assert payload["model"] == "local" and payload["images"][0].startswith("iVBOR")
+        return {"response": brain.json.dumps({k: k for k in brain.ANALYSIS})}
+
+    monkeypatch.setattr(brain, "api", api)
+    data, model = brain.inspect_meme(file)
+    assert model == "local" and data["caption"] == "caption"
+
+
+def test_reference_ui(tmp_path, monkeypatch):
+    root = tk.Tk()
+    root.withdraw()
+    lib = brain.Library(tmp_path)
+    monkeypatch.setattr(studio, "Library", lambda: lib)
+    photo = tmp_path / "sample.png"
+    Image.new("RGB", (400, 300), "orange").save(photo)
+    monkeypatch.setattr(studio.filedialog, "askopenfilename", lambda **kw: str(photo))
+    monkeypatch.setattr(
+        studio, "inspect_meme", lambda *args: ({k: k for k in brain.ANALYSIS}, "model")
+    )
+    try:
+        win = studio.Studio(root)
+        win.tabs.select(win.brain_page)
+
+        def finish():
+            stop = time.monotonic() + 5
+            while win.tasks and time.monotonic() < stop:
+                root.update()
+                time.sleep(0.01)
+            assert not win.tasks
+
+        win.import_reference()
+        finish()
+        assert win.picture.image.width() == 238
+        win.study()
+        finish()
+        win.save_study()
+        assert lib.records()[0]["caption"] == "caption"
+        assert win.reference.winfo_manager() == "pack"
+    finally:
+        root.destroy()
