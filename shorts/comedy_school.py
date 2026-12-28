@@ -29,6 +29,8 @@ REQUIRED = (
     "lesson", "original_example", "observation_notes",
 )
 STAGES = ("interpret", "correction", "transfer", "critique", "rewrite")
+TEACHING_TARGET = 80
+EXAM_TARGET = 20
 # These are genuinely new written situations for the text model, NOT claims of
 # having watched real video. A separately supplied holdout is preferred.
 HOLDOUT = (
@@ -117,10 +119,21 @@ def intake(folder=INTAKE):
 def educational_records(folder=INTAKE):
     """Expose only complete works to established-reference retrieval, never ratings."""
     cards, _ = intake(folder)
+    held_ids, held_posts = set(), set()
+    exam_path = Path(folder).with_name(EXAM_FILE.name)
+    if exam_path.exists():
+        try:
+            held = find_exam(exam_path, require_observed=True)
+            held_ids = {r["id"] for r in held}
+            held_posts = {r["source_url"].rsplit("/", 1)[-1] for r in held}
+        except (OSError, ValueError):
+            return []  # Do not expose a damaged holdout to retrieval.
     return [dict(c, title=f"TikTok study | {c['creator']}", collection="school",
                  kind="educational_reference", rating=None, source=c["source_url"],
                  context=c["observation_notes"], implied=c["payoff"],
-                 rights="Private study only; no publication approval") for c in cards if c["complete_media"]]
+                 rights="Private study only; no publication approval") for c in cards
+            if c["complete_media"] and c["id"] not in held_ids
+            and c["source_url"].rsplit("/", 1)[-1] not in held_posts]
 
 
 def legacy_references():
@@ -160,29 +173,54 @@ def student_memory(reference, runs=RUNS):
     return {}
 
 
-def find_exam(path=EXAM_FILE):
+def find_exam(path=EXAM_FILE, *, require_observed=False):
     if not Path(path).exists():
+        if require_observed:
+            raise ValueError("The observed holdout manifest is required.")
         return [dict(id=f"written-{i+1}", visual=v, dialogue=d, timing="Written sequence only",
                      source_url="", evidence="original written visual; not observed footage")
                 for i, (v, d) in enumerate(HOLDOUT)]
     rows = read(path)
-    if not isinstance(rows, list) or not rows or len(rows) > 12:
-        raise ValueError("Provide 1–12 independently held-out scenes.")
+    if not isinstance(rows, list) or not rows or len(rows) > EXAM_TARGET:
+        raise ValueError(f"Provide 1-{EXAM_TARGET} independently held-out scenes.")
     ids, urls, result = set(), set(), []
     for row in rows:
-        if any(not isinstance(row.get(k), str) or not row[k].strip()
+        if not isinstance(row, dict) or any(not isinstance(row.get(k), str) or not row[k].strip()
                for k in ("id", "visual", "dialogue", "timing", "source_url")):
             raise ValueError("Incomplete held-out observation.")
         if row["id"] in ids:
             raise ValueError("Duplicate held-out identifier.")
         ids.add(row["id"])
         src = canonical_url(row["source_url"])
+        if require_observed:
+            medium = row.get("media_type")
+            if (row.get("complete_media") is not True or medium not in ("photo", "video")
+                or (medium == "video") != (row.get("complete_video") is True)
+                or f"/{medium}/" not in src):
+                raise ValueError("Held-out scene must be completely observed.")
         video = src.rsplit("/", 1)[-1]
         if video in urls:
             raise ValueError("Duplicate held-out video.")
         urls.add(video)
         result.append(dict(row, source_url=src, evidence="editor-observed held-out description"))
     return result
+
+
+def course_material(run, intake_dir, exam_path):
+    """Require distinct observed teaching and held-out material before starting the clock."""
+    cards, errors = intake(intake_dir)
+    test = find_exam(exam_path, require_observed=True)
+    held_ids = {r["id"] for r in test}
+    held_posts = {r["source_url"].rsplit("/", 1)[-1] for r in test}
+    previous = [read(p) for p in (run / "studies").glob("*/reference.json")]
+    if any(c["id"] in held_ids or c["source_url"].rsplit("/", 1)[-1] in held_posts
+           for c in [*cards, *previous]):
+        raise ValueError("A held-out source overlaps teaching intake or prior study.")
+    current = [c for c in cards if c["complete_media"]]
+    if len(current) < TEACHING_TARGET or len(test) != EXAM_TARGET:
+        raise ValueError(f"Course not ready: {len(current)}/{TEACHING_TARGET} teaching, "
+                         f"{len(test)}/{EXAM_TARGET} observed held-out references.")
+    return cards, errors, current[:TEACHING_TARGET], test
 
 
 def bounded(data, fields, limit=300):
@@ -460,6 +498,7 @@ def run_course(run, intake_dir=INTAKE, exam_path=EXAM_FILE, hours=24, threads=2)
 
 def _run_course(run, intake_dir, exam_path, hours, threads):
     meta = run / "course.json"
+    course_material(run, intake_dir, exam_path)
     if not local_model_available():
         raise RuntimeError("Existing local qwen3:4b not available. No download attempted.")
     if meta.exists():
@@ -478,10 +517,7 @@ def _run_course(run, intake_dir, exam_path, hours, threads):
     start = dt.datetime.fromisoformat(config["started"])
     study_deadline = deadline - min(dt.timedelta(minutes=90), (deadline - start) / 4)
     while utc() < study_deadline:
-        cards, errors = intake(intake_dir)
-        test = find_exam(exam_path)
-        held_out = {c.get("source_url", "").rsplit("/", 1)[-1] for c in test}
-        current = [c for c in cards if c["complete_media"] and c["source_url"].rsplit("/",1)[-1] not in held_out][:100]
+        cards, errors, current, test = course_material(run, intake_dir, exam_path)
         eligible = [*current, *legacy_references()]
         if not (run / "pause.flag").exists():
             for card in eligible:
@@ -495,14 +531,15 @@ def _run_course(run, intake_dir, exam_path, hours, threads):
         status = progress(run, cards, errors)
         lab.save(run / "status.json", status)
         print(json.dumps(status, ensure_ascii=False), flush=True)
-        if len(current) >= 100 and status["completed_tiktok_studies"] >= 100 and status["completed_legacy_studies"] >= len(legacy_references()):
+        if len(current) >= TEACHING_TARGET and status["completed_tiktok_studies"] >= TEACHING_TARGET and status["completed_legacy_studies"] >= len(legacy_references()):
             break
         # Only new or incomplete references trigger further inference. No endless
         # prompt repetition: exhausted attempts are never retried automatically.
         time.sleep(min(60, max(0, (study_deadline-utc()).total_seconds())))
     finished = [read(p.parent / "reference.json") for p in sorted((run / "studies").glob("*/complete.json"))]
     if finished:
-        exam(run, find_exam(exam_path), finished, deadline, threads)
+        _, _, _, test = course_material(run, intake_dir, exam_path)
+        exam(run, test, finished, deadline, threads)
     cards, errors = intake(intake_dir)
     status = progress(run, cards, errors)
     status["course_ended"] = stamp()
@@ -530,8 +567,11 @@ def main():
             usable = [c for c in cards if c["complete_media"]]
             if not usable:
                 raise ValueError("No fully observed reference available for pilot.")
-            holdout_ids = {r.get("source_url", "").rsplit("/", 1)[-1] for r in find_exam(a.holdout)}
-            usable = [c for c in usable if c["source_url"].rsplit("/", 1)[-1] not in holdout_ids]
+            holdout = find_exam(a.holdout, require_observed=Path(a.holdout).exists())
+            held_ids = {r["id"] for r in holdout}
+            held_posts = {r.get("source_url", "").rsplit("/", 1)[-1] for r in holdout}
+            usable = [c for c in usable if c["id"] not in held_ids
+                      and c["source_url"].rsplit("/", 1)[-1] not in held_posts]
             if not usable:
                 raise ValueError("All complete references are held out.")
             study_one(a.run, usable[0], utc()+dt.timedelta(minutes=10), a.threads)

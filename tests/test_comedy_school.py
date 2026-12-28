@@ -196,3 +196,48 @@ def test_mechanical_diagnostics_do_not_rate_or_rewrite():
     line = "The joke is that she is standing in the kitchen and talking about what the video shows."
     flags = school.caption_flags(line, line, [line])
     assert len(flags) == 4
+
+def observed_exam(n):
+    return [dict(card(str(10000+i)), complete_media=True, media_type="video")
+            for i in range(n)]
+
+
+def test_twenty_holdout_limit_and_missing_or_partial(tmp_path):
+    path = tmp_path / "exam.json"
+    with pytest.raises(ValueError, match="manifest"):
+        school.find_exam(path, require_observed=True)
+    rows = observed_exam(20)
+    path.write_text(json.dumps(rows), encoding="utf8")
+    assert len(school.find_exam(path, require_observed=True)) == 20
+    path.write_text(json.dumps(observed_exam(21)), encoding="utf8")
+    with pytest.raises(ValueError, match="1-20"):
+        school.find_exam(path, require_observed=True)
+    rows[0]["complete_media"] = False
+    path.write_text(json.dumps(rows), encoding="utf8")
+    with pytest.raises(ValueError, match="completely observed"):
+        school.find_exam(path, require_observed=True)
+
+
+def test_course_clock_waits_for_complete_disjoint_corpus(tmp_path, monkeypatch):
+    folder = tmp_path / "intake"
+    path = tmp_path / "comedy-school-exam.json"
+    run = tmp_path / "run"
+    called = []
+    monkeypatch.setattr(school, "local_model_available", lambda: called.append(True))
+    path.write_text(json.dumps(observed_exam(20)), encoding="utf8")
+    save(folder, card("1"))
+    with pytest.raises(ValueError, match="1/80 teaching"):
+        school.run_course(run, folder, path)
+    assert not called and not (run / "course.json").exists()
+    for i in range(2, 81):
+        save(folder, card(str(i)))
+    assert len(school.course_material(run, folder, path)[2]) == 80
+    save(folder, card("10000"))
+    with pytest.raises(ValueError, match="overlaps"):
+        school.course_material(run, folder, path)
+    assert all(r["id"] != "sample-10000" for r in school.educational_records(folder))
+    (folder / "sample-10000.json").unlink()
+    prior = school.validate(card("10000"))
+    school.snapshot_reference(run / "studies" / prior["id"], prior)
+    with pytest.raises(ValueError, match="prior study"):
+        school.course_material(run, folder, path)
