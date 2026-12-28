@@ -1,7 +1,8 @@
 """Human-supplied educational reference collection 001.
 
 These are paraphrased studies, not ratings, training data for model weights, or
-assets cleared for publication. Only abstract lessons enter generation prompts.
+assets cleared for publication. Studio prompts use abstract lessons. The isolated
+Lesson 004 experiment uses attributed worked adaptations.
 """
 import re
 from copy import deepcopy

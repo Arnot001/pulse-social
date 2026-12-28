@@ -67,16 +67,29 @@ def _request(prompt, keys, temperature, seed, log):
             "Incomplete or unexpected local response. Check the model and visual length."
         )
     raw = reply["message"]["content"]
-    log.append(dict(prompt=prompt, options=options, tokens=count, raw=raw))
+    log.append(
+        dict(
+            prompt=prompt,
+            options=options,
+            tokens=count,
+            raw=raw,
+            messages=body["messages"],
+            done=reply.get("done_reason"),
+        )
+    )
     data = json.loads(raw)
     if not all(isinstance(data.get(k), str) and data[k].strip() for k in keys):
         raise ValueError("Local writer returned incomplete fields. Please retry.")
     return {k: data[k] for k in keys}
 
 
-def generate(visual, *, blocked=(), previous=(), seed=None, audit=None):
+def generate(visual, *, blocked=(), previous=(), seed=None, audit=None, count=5):
     if not visual.strip():
         raise ValueError("Describe the visual in Media cues.")
+    if count not in (2, 5):
+        raise ValueError("Use two trial captions or five studio captions.")
+    number = "two" if count == 2 else "five"
+    keys = KEYS[:count]
     history = []
     fixed = "Fixed silent reaction clip: " + json.dumps(visual, ensure_ascii=False)
     interpretation = _request(
@@ -90,11 +103,11 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None):
     )
     meaning = interpretation["reaction"] + " / " + interpretation["implication"]
     tags = []
-    for i in range(1, 6):
+    for i in range(1, count + 1):
         tags.extend((f"event{i}", f"link{i}"))
     ideas = _request(
         fixed + "\nReaction and implication: " + meaning + "\n"
-        "Invent five unrelated specific incidents in everyday UK life where someone "
+        f"Invent {number} unrelated specific incidents in everyday UK life where someone "
         "would feel exactly like this. Each event is a short sentence about what just "
         "happened. Each link is a few words on why the image makes that event funny. "
         "Use different people and places. Replace weak links. Keep each field under ten words.",
@@ -105,7 +118,7 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None):
     )
     ideas.update(interpretation)
     events = "\n".join(
-        f"{i}. {ideas[f'event{i}']} ({ideas[f'link{i}']})" for i in range(1, 6)
+        f"{i}. {ideas[f'event{i}']} ({ideas[f'link{i}']})" for i in range(1, count + 1)
     )
     drafts = _request(
         fixed
@@ -113,7 +126,7 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None):
         + LESSON
         + "\nReaction: "
         + meaning
-        + "\nFive separate ideas:\n"
+        + f"\n{number.title()} separate ideas:\n"
         + events
         + "\nWrite one original British meme caption per idea in order. Use about 9 words. "
         "Write just the situation that CAUSES this reaction. Use natural direct quotes, "
@@ -122,33 +135,33 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None):
         "relatability or double meaning where it fits. Never describe the clip. "
         + DELIVERY
         + " Transform each event into a fresh line. Do not copy the notes.",
-        KEYS,
+        keys,
         0.78,
         seed,
         history,
     )
     editing_brief = (
-        "\nCopy edit these five independent captions for a British audience. "
+        f"\nCopy edit these {number} independent captions for a British audience. "
         "Read each aloud. Restore missing articles and subjects. Remove trailing commentary "
         "and forced slang. Fix pronouns, tense and grammar. Keep each premise and "
         "any wording that already sounds right. Cut anything the picture tells us. "
         + DELIVERY
         + "\nTurn any scene summaries into short conversational lines. "
-        "Return only the five finished captions in the same order."
+        f"Return only the {number} finished captions in the same order."
     )
-    edit = fixed + "\n" + "\n".join(f"{k}: {drafts[k]}" for k in KEYS) + editing_brief
-    private_notes = [f"({ideas[f'link{i}']})".casefold() for i in range(1, 6)]
+    edit = fixed + "\n" + "\n".join(f"{k}: {drafts[k]}" for k in keys) + editing_brief
+    private_notes = [f"({ideas[f'link{i}']})".casefold() for i in range(1, count + 1)]
     avoid = [visual, *teaching_lines(), *blocked, *previous]
     for attempt in range(2):
         final = _request(
-            edit, KEYS, 0.4, None if seed is None else seed + attempt, history
+            edit, keys, 0.4, None if seed is None else seed + attempt, history
         )
-        lines = [final[k] for k in KEYS]
+        lines = [final[k] for k in keys]
         leaked = any(
             note in line.casefold() for line in lines for note in private_notes
         )
         bad = [
-            KEYS[i]
+            keys[i]
             for i, line in enumerate(lines)
             if DIRECTION.search(line)
             or line.casefold().strip() == ideas[f"event{i+1}"].casefold().strip()
@@ -172,8 +185,8 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None):
                 "These events trigger a reaction already on screen. Never name it. Feeling: "
                 + meaning
                 + "\n"
-                + "\n".join(f"{i}. {ideas[f'event{i}']}" for i in range(1, 6))
-                + "\nRewrite these events as five fresh personal meme captions. Stop at the trigger. "
+                + "\n".join(f"{i}. {ideas[f'event{i}']}" for i in range(1, count + 1))
+                + f"\nRewrite these events as {number} fresh personal meme captions. Stop at the trigger. "
                 "No parentheses or explanations. Use a different voice for each."
                 + editing_brief
             )
