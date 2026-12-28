@@ -83,7 +83,7 @@ def _request(prompt, keys, temperature, seed, log):
     return {k: data[k] for k in keys}
 
 
-def generate(visual, *, blocked=(), previous=(), seed=None, audit=None, count=5):
+def generate(visual, *, blocked=(), previous=(), seed=None, audit=None, count=5, reference_lessons=()):
     if not visual.strip():
         raise ValueError("Describe the visual in Media cues.")
     if count not in (2, 5):
@@ -91,6 +91,11 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None, count=5)
     number = "two" if count == 2 else "five"
     keys = KEYS[:count]
     history = []
+    if reference_lessons:
+        from .references import creative_guidance
+        reference_note = "\nEstablished educational mechanisms (not captions): " + creative_guidance(reference_lessons)
+    else:
+        reference_note = ""
     fixed = "Fixed silent reaction clip: " + json.dumps(visual, ensure_ascii=False)
     interpretation = _request(
         visual + ". Only interpret this observed action. What is the person physically "
@@ -124,6 +129,7 @@ def generate(visual, *, blocked=(), previous=(), seed=None, audit=None, count=5)
         fixed
         + "\n"
         + LESSON
+        + reference_note
         + "\nReaction: "
         + meaning
         + f"\n{number.title()} separate ideas:\n"

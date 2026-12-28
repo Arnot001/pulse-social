@@ -436,9 +436,10 @@ def concept(
         raise ValueError("Enter a keyword in Joke Lab.")
     if not 2 <= int(seconds) <= 60:
         raise ValueError("Choose 2 to 60 seconds.")
-    rows = retrieve(topic, style, media)
+    available = library.reference_records() if library else None
+    rows = retrieve(topic, style, media, rows=available)
     if not rows:
-        rows = retrieve(media="context reveal")
+        rows = retrieve(media="context reveal", rows=available)
     instructions = lessons(rows)
     if selected:
         if not selected.get("lesson", "").strip():
@@ -447,7 +448,7 @@ def concept(
     guidance = library.guidance(topic, style) if library else ""
     blocked = library.blocked() if library else []
     blocked += [previous] + [
-        r[k] for r in records() for k in ("caption", "payoff", "visual")
+        r[k] for r in (available if available is not None else records()) for k in ("caption", "payoff", "visual")
     ]
     prompt = (
         f"Devise one original {style} meme in British English about {topic}. Duration {seconds}s. "
@@ -526,7 +527,10 @@ DETAILS = (
 
 
 class Library:
-    def __init__(self, folder=None):
+    def __init__(self, folder=None, *, school_intake=None, school_runs=None):
+        from .comedy_school import INTAKE, RUNS
+        self.school_intake = Path(school_intake) if school_intake else (INTAKE if folder is None else None)
+        self.school_runs = Path(school_runs) if school_runs else (RUNS if folder is None else None)
         self.folder = Path(folder or Path.home() / "Pulse Social" / "Studio")
         self.folder.mkdir(parents=True, exist_ok=True)
         self.db = self.folder / "brain.db"
@@ -717,12 +721,20 @@ class Library:
             ]
 
     def reference_records(self, query=""):
-        from .references import records
-        return records(query)
+        from .references import records, REFERENCES
+        from .comedy_school import educational_records, student_memory, legacy_references
+
+        school = educational_records(self.school_intake) if self.school_intake else []
+        rows = records(query, rows=[*REFERENCES, *school])
+        if self.school_runs:
+            prior = {r["id"]: r for r in legacy_references()}
+            for row in rows:
+                row.update(student_memory(prior.get(row["id"], row), self.school_runs))
+        return rows
 
     def reference_lessons(self, topic="", style="", media=""):
         from .references import retrieve, lessons
-        return lessons(retrieve(topic, style, media))
+        return lessons(retrieve(topic, style, media, rows=self.reference_records()))
 
     def patterns(self, topic="", style=""):
         terms = set(normal(topic + " " + style).split())

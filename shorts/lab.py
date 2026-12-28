@@ -27,7 +27,8 @@ QUALITY_TOPICS = (
 QUALITY_EXPERIMENT = "quality-v1"
 REFERENCE_EXPERIMENT = "reference-v1"
 REFERENCE_FULL = "reference-v2"
-HELD_OUT_EXPERIMENTS = (QUALITY_EXPERIMENT, REFERENCE_EXPERIMENT, REFERENCE_FULL)
+SCHOOL_EXPERIMENT = "comedy-school-v1"
+HELD_OUT_EXPERIMENTS = (QUALITY_EXPERIMENT, REFERENCE_EXPERIMENT, REFERENCE_FULL, SCHOOL_EXPERIMENT)
 BATCH_SIZE = 10
 
 
@@ -214,10 +215,11 @@ def comparisons(folder):
     for path in sorted(Path(folder).glob("pair-*.json")):
         row = json.loads(path.read_text(encoding="utf8"))
         if all(row["sets"]):
-            row["sets"] = [
-                [[clean_line(line) for line in pair] for pair in side]
-                for side in row["sets"]
-            ]
+            if row.get("experiment") != SCHOOL_EXPERIMENT:
+                row["sets"] = [
+                    [[clean_line(line) for line in pair] for pair in side]
+                    for side in row["sets"]
+                ]
             yield path, row
 
 

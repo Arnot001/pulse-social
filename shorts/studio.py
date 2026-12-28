@@ -489,7 +489,7 @@ class Studio(tk.Toplevel):
         window.title("Comedy Brain | Educational references (not rated)")
         window.geometry("740x520")
         query = tk.StringVar(window)
-        label(window, "Search collection 001 by mechanism, subject or media cue").pack(anchor="w", padx=12)
+        label(window, "Search established studies by mechanism, subject or media cue").pack(anchor="w", padx=12)
         entry(window, query).pack(fill="x", padx=12, pady=3)
         selector = ttk.Combobox(window, state="readonly")
         selector.pack(fill="x", padx=12, pady=5)
@@ -507,9 +507,10 @@ class Studio(tk.Toplevel):
             if 0 <= index < len(rows):
                 row = rows[index]
                 for key in ("title", "caption", "visual", "dialogue", "expression", "context", "expectation", "payoff", "implied", "timing",
-                            "explanation", "mechanisms", "lesson", "avoid", "source", "rights"):
-                    value = row[key]
-                    viewer.insert("end", f"{key.title()}: " + (", ".join(value) if isinstance(value, list) else value) + "\n\n")
+                            "explanation", "mechanisms", "lesson", "avoid", "original_example", "audio", "media_type", "observation_notes", "source", "rights", "student_provenance", "student_correction", "student_rule", "student_critique", "student_rewrite"):
+                    if key in row:
+                        value = row[key]
+                        viewer.insert("end", f"{key.title()}: " + (", ".join(value) if isinstance(value, list) else str(value)) + "\n\n")
             viewer.configure(state="disabled")
 
         def refresh(*args):
@@ -850,13 +851,17 @@ class Studio(tk.Toplevel):
             if independent:
                 from .association import generate
                 lines = generate(media, previous=previous, audit=audit,
-                                 blocked=self.library.blocked() if self.library else ())
+                                 blocked=self.library.blocked() if self.library else (),
+                                 reference_lessons=self.library.reference_lessons(topic, style, media)
+                                 if self.library and assisted else ())
                 return [(line, "") for line in lines]
             if single:
                 from .visual_captions import generate
                 lines = generate(media,style,None,topic=topic,previous=previous,
                                  guidance=self.library.guidance(topic, style) if self.library and enabled else "",
-                                 blocked=self.library.blocked() if self.library else ())
+                                 blocked=self.library.blocked() if self.library else (),
+                                 rows=self.library.reference_lessons(topic, style, media)
+                                 if self.library and assisted else None)
                 return [(line,"") for line in lines]
             patterns = (
                 self.library.patterns(topic, style)
@@ -919,6 +924,7 @@ class Studio(tk.Toplevel):
             QUALITY_TOPICS,
             REFERENCE_EXPERIMENT,
             REFERENCE_FULL,
+            SCHOOL_EXPERIMENT,
             comparisons,
             record_vote,
             review_entries,
@@ -949,7 +955,7 @@ class Studio(tk.Toplevel):
         title.pack(pady=12)
         media_label = label(window, "")
         media_label.configure(wraplength=680, justify="left")
-        if rows[0][1].get("experiment") in (REFERENCE_EXPERIMENT, REFERENCE_FULL):
+        if rows[0][1].get("experiment") in (REFERENCE_EXPERIMENT, REFERENCE_FULL, SCHOOL_EXPERIMENT):
             media_label.pack(fill="x", padx=12)
         source_control = None
         controls = tk.Frame(window, bg=BG)
@@ -1022,6 +1028,8 @@ class Studio(tk.Toplevel):
                 if rows[0][1].get("experiment") == REFERENCE_FULL:
                     from .reference_trial import SCENES
                     expected = len(SCENES)
+                if rows[0][1].get("experiment") == SCHOOL_EXPERIMENT:
+                    expected = rows[0][1].get("expected_pairs", 0)
                 if len(rows) < expected:
                     self.status.set("Saved all available reviews. Reopen Blind test when generation finishes.")
                     window.destroy()
@@ -1041,8 +1049,8 @@ class Studio(tk.Toplevel):
                 window.destroy()
                 return
             path, row, index, _ = remaining[0]
-            if row.get("experiment") in (REFERENCE_EXPERIMENT, REFERENCE_FULL):
-                media_label.configure(text=row.get("media", ""))
+            if row.get("experiment") in (REFERENCE_EXPERIMENT, REFERENCE_FULL, SCHOOL_EXPERIMENT):
+                media_label.configure(text=row.get("media", "") + ("\n" + row.get("media_source", "") if row.get("media_source") else ""))
                 if source_control:
                     source_control.destroy()
                 source = (path.parent / row.get("media_file", "")).resolve()

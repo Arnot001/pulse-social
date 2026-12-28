@@ -150,20 +150,20 @@ CUE_GROUPS = (
 def _words(text):
     return set(re.findall(r"[a-z0-9]+", text.casefold()))
 
-def records(query=""):
+def records(query="", *, rows=None):
     """Search the curated educational records without mixing them into ratings."""
     terms = _words(query)
-    return [deepcopy(r) for r in REFERENCES
+    return [deepcopy(r) for r in (REFERENCES if rows is None else rows)
             if terms <= _words(" ".join(str(v) for v in r.values()))]
 
-def retrieve(topic="", style="", media="", limit=2):
+def retrieve(topic="", style="", media="", limit=2, *, rows=None):
     """Bounded cue matching prioritises the supplied media over style and topic."""
     media_words, style_words, topic_words = map(_words, (media, style, topic))
     for triggers, extra in CUE_GROUPS:
         if media_words & triggers:
             media_words.update(extra.split())
     scored = []
-    for r in REFERENCES:
+    for r in (REFERENCES if rows is None else rows):
         cues = _words(" ".join(r["cues"]))
         mechanisms = _words(" ".join(r["mechanisms"]))
         score = (5 * len(media_words & cues) + 3 * len(media_words & mechanisms)
