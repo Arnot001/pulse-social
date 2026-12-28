@@ -107,7 +107,7 @@ class Studio(tk.Toplevel):
         self.row(self.editor, "photo", "Photo", "*.jpg *.jpeg *.png *.webp")
         for key, title in [
             ("setup", "Setup"),
-            ("punchline", "Punchline"),
+            ("punchline", "Punchline (optional)"),
             ("seconds", "Length (s)"),
             ("reveal", "Reveal at (s)"),
             ("top", "Setup Y %"),
@@ -178,7 +178,7 @@ class Studio(tk.Toplevel):
         if self.preview_timer:
             self.after_cancel(self.preview_timer)
         self.preview_timer = None
-        if all(self.fields[k].get() for k in ("photo", "setup", "punchline")):
+        if all(self.fields[k].get() for k in ("photo", "setup")):
             self.preview_timer = self.after(400, self.preview)
         else:
             self.screen.configure(image="")
@@ -332,6 +332,11 @@ class Studio(tk.Toplevel):
         tk.Checkbutton(reference_line, text="Reference assist", variable=self.reference_assist,
                        bg=BG, fg=INK, selectcolor=PANEL).pack(side="left")
         button(reference_line, "Meme concept", self.concept_editor, True).pack(side="right")
+        caption_tools = tk.Frame(page,bg=BG)
+        caption_tools.pack(fill="x",pady=2)
+        button(caption_tools,"5 visual captions",lambda:self.generate(single=True),True).pack(side="left")
+        button(caption_tools,"Lesson 002",self.show_caption_lesson).pack(side="left",padx=4)
+        label(caption_tools,"Describe the action above.").pack(side="left")
         self.media_description = tk.StringVar(self)
         label(reference_line, "Media cues / dialogue").pack(side="left", padx=4)
         entry(reference_line, self.media_description).pack(side="left", fill="x", expand=True, ipady=3)
@@ -812,17 +817,27 @@ class Studio(tk.Toplevel):
         for name,action in [("Generate / retry",generate),("Open",read),("Save as",write),("Copy caption",copy)]:
             button(bar,name,action,action==generate).pack(side="left",padx=4)
 
-    def generate(self):
+    def show_caption_lesson(self):
+        from .visual_captions import LESSON
+        messagebox.showinfo("Comedy Brain | Educational material", LESSON, parent=self)
+
+    def generate(self, single=False):
         topic, style, seconds = (
             self.fields[k].get() for k in ("topic", "style", "seconds")
         )
-        previous = [line for _, line in self.choices]
+        previous = [line or setup for setup, line in self.choices]
         enabled = self.use_brain.get()
         quality = self.quality_writer.get()
         assisted = self.reference_assist.get()
         media = self.media_description.get().strip()
 
         def work():
+            if single:
+                from .visual_captions import generate
+                lines = generate(media,style,None,topic=topic,previous=previous,
+                                 guidance=self.library.guidance(topic, style) if self.library and enabled else "",
+                                 blocked=self.library.blocked() if self.library else ())
+                return [(line,"") for line in lines]
             patterns = (
                 self.library.patterns(topic, style)
                 if self.library and enabled and not (quality or assisted)
@@ -844,6 +859,7 @@ class Studio(tk.Toplevel):
 
         def ready(result):
             self.choices = result
+            self.options.master.yview_moveto(0)
             for widget in self.options.winfo_children():
                 widget.destroy()
             for i, pair in enumerate(result):
@@ -860,14 +876,14 @@ class Studio(tk.Toplevel):
                         self.library.rate(
                             topic,
                             style,
-                            pair,
-                            None if quality or assisted else index,
+                            ("",pair[0]) if single else pair,
+                            None if quality or assisted or single else index,
                             event.widget.get(),
                         )
                         self.status.set("Feedback saved for future drafts.")
 
                 vote.bind("<<ComboboxSelected>>", rated)
-                choice = button(line, "\n".join(pair), lambda p=pair: self.use(p))
+                choice = button(line, "\n".join(filter(None,pair)), lambda p=pair: self.use(p))
                 choice.configure(wraplength=325, anchor="w", justify="left")
                 choice.pack(fill="both", expand=True)
             self.status.set("Choose one draft to edit.")

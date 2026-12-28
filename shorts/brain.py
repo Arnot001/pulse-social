@@ -66,7 +66,7 @@ def thumbnail(path, size):
         return image.convert("RGB")
 
 
-def ask(prompt, schema, *, model=None, image=None, seed=None):
+def ask(prompt, schema, *, model=None, image=None, seed=None, context=2048):
     body = {
         "model": os.environ.get("PULSE_OLLAMA_MODEL", "qwen3:4b"),
         "stream": False,
@@ -77,7 +77,7 @@ def ask(prompt, schema, *, model=None, image=None, seed=None):
             "temperature": 0.95,
             "num_predict": 600,
             "num_gpu": int(os.getenv("PULSE_OLLAMA_GPU", "0")),
-            "num_ctx": 2048,
+            "num_ctx": context,
         },
     }
     if seed is not None:
@@ -482,6 +482,10 @@ def concept(
             "silence",
         ):
             result["dialogue"] = ""
+        from .visual_captions import DIRECTION
+        if any(DIRECTION.search(result[k]) for k in ("caption","dialogue")):
+            prompt += " Move all timing and camera directions into the timing field."
+            continue
         if reveals_payoff(result["caption"], media or result["visual"]):
             prompt += " The previous caption spoiled the last visual detail. Only state what someone would expect before seeing it."
             continue

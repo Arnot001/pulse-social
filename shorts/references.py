@@ -120,9 +120,31 @@ EDITOR = (
 
 def creative_guidance(rows):
     import json
-    return EDITOR + json.dumps([{"lesson": r["lesson"][:250], "avoid": r["avoid"][:180]}
+    return EDITOR + json.dumps([{"lesson": r["lesson"][:250], "avoid": r["avoid"][:180],
+                                 "contrast": CONTRASTS.get(r.get("id"),"")}
                                for r in rows[:2]], ensure_ascii=False)
 
+
+# Short transformations, not the original teaching captions or characters.
+CONTRASTS = {
+    "001-001": "A confident promise meets a visual time jump. The passage of time silently disproves it.",
+    "001-002": "One accurate ambiguous line primes a risky reading. The image offers a different innocent reading.",
+    "001-003": "A familiar tiny task is paired with heroic physical effort. The scale mismatch is the joke.",
+    "001-004": "An ordinary phrase meets a perfectly logical physical response to its less likely meaning.",
+    "001-005": "A neutral public remark becomes personal when the listener flinches. Leave the confession unstated.",
+    "001-006": "A familiar excuse stops applying. The same still image suddenly suggests something worrying.",
+    "001-007": "A reassuring claim meets an extraordinary precaution. Let the precaution undermine the speaker.",
+    "001-008": "A harmless everyday cue shares a meaning with a bigger threat. The response fits the threat.",
+}
+
+# Enrich descriptions with observable cue categories, not assumed story details.
+CUE_GROUPS = (
+    ({"helmet","protective","precaution","armour"}, "warning alarm contradiction excessive"),
+    ({"carrying","hauling","dragging","lifting"}, "motion physical literal gesture"),
+    ({"staring","watching","gazing","glance"}, "eyes look expression waiting"),
+    ({"backing","retreating","withdrawing"}, "awkward reaction movement uncomfortable"),
+    ({"celebrating","cheering","stopping","freezes"}, "reaction exaggerated realisation context"),
+)
 
 def _words(text):
     return set(re.findall(r"[a-z0-9]+", text.casefold()))
@@ -136,6 +158,9 @@ def records(query=""):
 def retrieve(topic="", style="", media="", limit=2):
     """Bounded cue matching prioritises the supplied media over style and topic."""
     media_words, style_words, topic_words = map(_words, (media, style, topic))
+    for triggers, extra in CUE_GROUPS:
+        if media_words & triggers:
+            media_words.update(extra.split())
     scored = []
     for r in REFERENCES:
         cues = _words(" ".join(r["cues"]))

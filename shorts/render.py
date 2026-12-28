@@ -91,9 +91,9 @@ def caption(frame, text, centre, accent):
 
 
 def frames(p):
-    if not p.photo or not p.setup.strip() or not p.punchline.strip():
-        raise ValueError("Choose a photo and fill in both joke lines.")
-    if not (2 <= p.seconds <= 60 and 0.5 <= p.reveal <= p.seconds - 0.5):
+    if not p.photo or not p.setup.strip():
+        raise ValueError("Choose a photo and enter a caption.")
+    if not 2 <= p.seconds <= 60 or ((p.punchline.strip() or p.cutout) and not 0.5 <= p.reveal <= p.seconds - 0.5):
         raise ValueError(
             "Use 2–60 seconds and leave at least half a second on each side of the reveal."
         )
@@ -108,7 +108,8 @@ def frames(p):
             sticker = source.convert("RGBA")
         sticker.thumbnail((420, 380))
         last.paste(sticker, (90, 950 - sticker.height // 2), sticker)
-    caption(last, p.punchline, p.bottom, "#ff78bc")
+    if p.punchline.strip():
+        caption(last, p.punchline, p.bottom, "#ff78bc")
     return first, last
 
 
