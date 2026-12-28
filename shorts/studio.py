@@ -336,7 +336,11 @@ class Studio(tk.Toplevel):
         caption_tools.pack(fill="x",pady=2)
         button(caption_tools,"5 visual captions",lambda:self.generate(single=True),True).pack(side="left")
         button(caption_tools,"Lesson 002",self.show_caption_lesson).pack(side="left",padx=4)
-        label(caption_tools,"Describe the action above.").pack(side="left")
+        button(caption_tools, "Visual only · 003",
+               lambda: self.generate(independent=True), True).pack(side="left")
+        self.association_notes = button(caption_tools, "Ideas", self.show_associations)
+        self.association_notes.configure(state="disabled")
+        self.association_notes.pack(side="left", padx=4)
         self.media_description = tk.StringVar(self)
         label(reference_line, "Media cues / dialogue").pack(side="left", padx=4)
         entry(reference_line, self.media_description).pack(side="left", fill="x", expand=True, ipady=3)
@@ -821,7 +825,14 @@ class Studio(tk.Toplevel):
         from .visual_captions import LESSON
         messagebox.showinfo("Comedy Brain | Educational material", LESSON, parent=self)
 
-    def generate(self, single=False):
+    def show_associations(self):
+        ideas = self.last_associations["associations"]
+        notes = [self.last_associations["visual"], ideas["reaction"], ideas["implication"]]
+        for i in range(1, 6):
+            notes.append(f"{chr(64+i)}  {ideas[f'event{i}']}\n{ideas[f'link{i}']}")
+        messagebox.showinfo("Lesson 003 | Qwen associations", "\n\n".join(notes), parent=self)
+
+    def generate(self, single=False, independent=False):
         topic, style, seconds = (
             self.fields[k].get() for k in ("topic", "style", "seconds")
         )
@@ -830,8 +841,17 @@ class Studio(tk.Toplevel):
         quality = self.quality_writer.get()
         assisted = self.reference_assist.get()
         media = self.media_description.get().strip()
+        audit = {}
+        if independent:
+            single = True
+            topic, style = media, "Visual association"
 
         def work():
+            if independent:
+                from .association import generate
+                lines = generate(media, previous=previous, audit=audit,
+                                 blocked=self.library.blocked() if self.library else ())
+                return [(line, "") for line in lines]
             if single:
                 from .visual_captions import generate
                 lines = generate(media,style,None,topic=topic,previous=previous,
@@ -858,6 +878,8 @@ class Studio(tk.Toplevel):
             )
 
         def ready(result):
+            self.last_associations = audit
+            self.association_notes.configure(state="normal" if independent else "disabled")
             self.choices = result
             self.options.master.yview_moveto(0)
             for widget in self.options.winfo_children():
