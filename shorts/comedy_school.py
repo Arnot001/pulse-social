@@ -1,8 +1,8 @@
 """Private, resumable local comedy-school exercises. No model-weight training.
 
 Run with python -m shorts.comedy_school --run DIRECTORY. Each real model
-attempt survives interruption, including malformed answers. The local TikTok
-intake is written by a human/editor following complete, permitted playback.
+attempt survives interruption, including malformed answers. The local intake is written by a human/editor following complete,
+permitted playback or review of a private user recording.
 The runner never accesses TikTok or publishes anything.
 """
 import argparse
@@ -67,9 +67,52 @@ def canonical_url(value):
     return urlunsplit(("https", "www.tiktok.com", url.path.rstrip("/"), "", ""))
 
 
+def recording_identity(row):
+    """Stable private recording provenance, not a claimed original post URL."""
+    ident = row.get("library_file_id")
+    filename = row.get("source_file")
+    span = row.get("approx_window_seconds")
+    if (not isinstance(ident, str) or not re.fullmatch(r"libfile_[A-Za-z0-9_-]+", ident)
+        or not isinstance(filename, str) or not filename.strip()
+        or not isinstance(span, list) or len(span) != 2
+        or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in span)
+        or not 0 <= span[0] < span[1] < float("inf")):
+        raise ValueError("Private recording requires Library ID, source filename and observed time range.")
+    return (ident, float(span[0]), float(span[1]))
+
+
+def source_key(row):
+    """Compare post IDs or the exact private recording segment, never filenames."""
+    if row.get("source_kind") == "user_recording":
+        return ("user_recording", *recording_identity(row))
+    url = row.get("source_url", "")
+    return ("post", url.rsplit("/", 1)[-1]) if url else ("written", row["id"])
+
+
+def same_source(a, b):
+    if a["id"] == b["id"]:
+        return True
+    ka, kb = source_key(a), source_key(b)
+    if ka[0] == kb[0] == "user_recording":
+        return ka[1] == kb[1] and max(ka[2], kb[2]) < min(ka[3], kb[3])
+    return ka == kb
+
+
+def source_label(row):
+    if row.get("source_kind") == "user_recording":
+        ident, start, end = recording_identity(row)
+        return f"Private user recording {row['source_file']} ({ident}, {start:g}-{end:g}s)"
+    return row.get("source_url", "")
+
+
 def validate(card):
-    if not isinstance(card, dict) or any(not isinstance(card.get(k), str) or not card[k].strip()
-                                         for k in REQUIRED):
+    if not isinstance(card, dict):
+        raise ValueError("Reference must be an object.")
+    kind = card.get("source_kind", "tiktok")
+    if kind not in ("tiktok", "user_recording"):
+        raise ValueError("Unsupported observation source.")
+    needed = REQUIRED if kind == "tiktok" else tuple(k for k in REQUIRED if k not in ("source_url", "creator"))
+    if any(not isinstance(card.get(k), str) or not card[k].strip() for k in needed):
         raise ValueError("Missing or empty required reference fields; use Not observed for uncertain details.")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,120}", card["id"]):
         raise ValueError("Unsafe reference identifier.")
@@ -88,8 +131,19 @@ def validate(card):
             not isinstance(s, str) or not s.strip() for s in card[k]
         ):
             raise ValueError(f"Missing or invalid {k}.")
-    out = {k: card[k] for k in REQUIRED}
-    out.update(source_url=canonical_url(card["source_url"]), source_kind="tiktok", complete_video=card["complete_video"],
+    out = {k: card.get(k, "") for k in REQUIRED}
+    if kind == "tiktok":
+        out["source_url"] = canonical_url(card["source_url"])
+    else:
+        recording_identity(card)
+        if card.get("source_url") not in (None, ""):
+            raise ValueError("Private recording cannot claim an unverified post URL.")
+        if medium != "video":
+            raise ValueError("Private recording must be an observed video segment.")
+        out.update(source_url="", creator=card.get("creator") or "Not observed",
+                   library_file_id=card["library_file_id"], source_file=card["source_file"],
+                   approx_window_seconds=card["approx_window_seconds"])
+    out.update(source_kind=kind, complete_video=card["complete_video"],
                mechanisms=card["mechanisms"], cues=card["cues"], media_type=medium, complete_media=media_complete)
     if out["complete_media"] and any(
         out[k].strip().casefold() in {"not observed", "unknown", "unavailable"}
@@ -101,16 +155,14 @@ def validate(card):
 
 def intake(folder=INTAKE):
     """Return validated complete and partial records, plus local file errors."""
-    cards, errors, ids, urls = [], [], {r["id"] for r in references.REFERENCES}, set()
+    cards, errors, ids = [], [], {r["id"] for r in references.REFERENCES}
     for path in sorted(Path(folder).glob("*.json")):
         try:
             card = validate(read(path))
-            video_id = card["source_url"].rsplit("/", 1)[-1]
-            if card["id"] in ids or video_id in urls:
+            if card["id"] in ids or any(same_source(card, prior) for prior in cards):
                 raise ValueError("Duplicate source reference.")
             cards.append(card)
             ids.add(card["id"])
-            urls.add(video_id)
         except (OSError, ValueError) as exc:
             errors.append(f"{path.name}: {exc}")
     return cards, errors
@@ -119,21 +171,19 @@ def intake(folder=INTAKE):
 def educational_records(folder=INTAKE):
     """Expose only complete works to established-reference retrieval, never ratings."""
     cards, _ = intake(folder)
-    held_ids, held_posts = set(), set()
+    held = []
     exam_path = Path(folder).with_name(EXAM_FILE.name)
     if exam_path.exists():
         try:
             held = find_exam(exam_path, require_observed=True)
-            held_ids = {r["id"] for r in held}
-            held_posts = {r["source_url"].rsplit("/", 1)[-1] for r in held}
         except (OSError, ValueError):
             return []  # Do not expose a damaged holdout to retrieval.
-    return [dict(c, title=f"TikTok study | {c['creator']}", collection="school",
-                 kind="educational_reference", rating=None, source=c["source_url"],
+    return [dict(c, title=(f"TikTok study | {c['creator']}" if c["source_kind"] == "tiktok"
+                          else f"Private recording study | {c['id']}"), collection="school",
+                 kind="educational_reference", rating=None, source=source_label(c),
                  context=c["observation_notes"], implied=c["payoff"],
                  rights="Private study only; no publication approval") for c in cards
-            if c["complete_media"] and c["id"] not in held_ids
-            and c["source_url"].rsplit("/", 1)[-1] not in held_posts]
+            if c["complete_media"] and not any(same_source(c, row) for row in held)]
 
 
 def legacy_references():
@@ -154,7 +204,7 @@ def student_memory(reference, runs=RUNS):
         folder = run / "studies" / reference["id"]
         try:
             source = read(folder / "reference.json")
-            if source["source_url"] != reference.get("source_url", reference.get("source")):
+            if source_key(source) != source_key(reference):
                 continue
             # A revised reference must not silently inherit stale learning.
             if source.get("lesson") != reference["lesson"] or source.get("visual") != reference["visual"]:
@@ -183,26 +233,34 @@ def find_exam(path=EXAM_FILE, *, require_observed=False):
     rows = read(path)
     if not isinstance(rows, list) or not rows or len(rows) > EXAM_TARGET:
         raise ValueError(f"Provide 1-{EXAM_TARGET} independently held-out scenes.")
-    ids, urls, result = set(), set(), []
+    ids, result = set(), []
     for row in rows:
         if not isinstance(row, dict) or any(not isinstance(row.get(k), str) or not row[k].strip()
-               for k in ("id", "visual", "dialogue", "timing", "source_url")):
+               for k in ("id", "visual", "dialogue", "timing")):
             raise ValueError("Incomplete held-out observation.")
         if row["id"] in ids:
             raise ValueError("Duplicate held-out identifier.")
         ids.add(row["id"])
-        src = canonical_url(row["source_url"])
+        private = row.get("source_kind") == "user_recording"
+        if private:
+            recording_identity(row)
+            if row.get("source_url") not in (None, ""):
+                raise ValueError("Private recording cannot claim an unverified post URL.")
+            src = ""
+        else:
+            if not isinstance(row.get("source_url"), str):
+                raise ValueError("Missing original post URL.")
+            src = canonical_url(row["source_url"])
         if require_observed:
             medium = row.get("media_type")
             if (row.get("complete_media") is not True or medium not in ("photo", "video")
                 or (medium == "video") != (row.get("complete_video") is True)
-                or f"/{medium}/" not in src):
+                or (private and medium != "video") or (not private and f"/{medium}/" not in src)):
                 raise ValueError("Held-out scene must be completely observed.")
-        video = src.rsplit("/", 1)[-1]
-        if video in urls:
-            raise ValueError("Duplicate held-out video.")
-        urls.add(video)
-        result.append(dict(row, source_url=src, evidence="editor-observed held-out description"))
+        candidate = dict(row, source_url=src, evidence="editor-observed held-out description")
+        if any(same_source(candidate, previous) for previous in result):
+            raise ValueError("Duplicate held-out video or recording window.")
+        result.append(candidate)
     return result
 
 
@@ -210,11 +268,8 @@ def course_material(run, intake_dir, exam_path):
     """Require distinct observed teaching and held-out material before starting the clock."""
     cards, errors = intake(intake_dir)
     test = find_exam(exam_path, require_observed=True)
-    held_ids = {r["id"] for r in test}
-    held_posts = {r["source_url"].rsplit("/", 1)[-1] for r in test}
     previous = [read(p) for p in (run / "studies").glob("*/reference.json")]
-    if any(c["id"] in held_ids or c["source_url"].rsplit("/", 1)[-1] in held_posts
-           for c in [*cards, *previous]):
+    if any(same_source(c, held) for c in [*cards, *previous] for held in test):
         raise ValueError("A held-out source overlaps teaching intake or prior study.")
     current = [c for c in cards if c["complete_media"]]
     if len(current) < TEACHING_TARGET or len(test) != EXAM_TARGET:
@@ -232,7 +287,7 @@ def bounded(data, fields, limit=300):
 
 def prompt_for(stage, card, outputs):
     observation = bounded(card, ("caption", "dialogue", "visual", "timing", "expression", "audio"), 300)
-    observation = ("Complete observed source description: " if card.get("source_kind") == "tiktok"
+    observation = ("Complete observed source description: " if card.get("source_kind") in ("tiktok", "user_recording")
                    else "Existing educational written description; no playback claim: ") + observation
     lesson = bounded(card, ("expectation", "payoff", "explanation", "mechanisms",
                             "lesson", "avoid", "original_example"), 200)
@@ -353,7 +408,7 @@ def study_one(run, card, stage_deadline, threads=2):
             flags[stage].append("copied an excerpt marker from private notes")
     if brain.normal(outputs["transfer"]["caption"]) == brain.normal(outputs["rewrite"]["caption"]):
         flags["rewrite"].append("caption unchanged after critique")
-    lab.save(folder / "complete.json", dict(source=card["source_url"], date=stamp(), student=outputs,
+    lab.save(folder / "complete.json", dict(source=source_label(card), date=stamp(), student=outputs,
              format_flags=flags, provenance="Local Qwen exercises; not human ratings or verified joke quality"))
     return True
 
@@ -370,6 +425,8 @@ def progress(run, cards, errors):
                 partial_references=sum(not c["complete_media"] for c in cards),
                 intake_errors=errors, completed_studies=len(complete),
                 completed_tiktok_studies=sum(c.get("source_kind") == "tiktok" for c in complete),
+                completed_recording_studies=sum(c.get("source_kind") == "user_recording" for c in complete),
+                completed_observed_studies=sum(c.get("source_kind") in ("tiktok", "user_recording") for c in complete),
                 completed_legacy_studies=sum(c.get("source_kind") == "legacy" for c in complete),
                 completed_exercises=sum(a["status"] == "complete" for a in attempts),
                 failed_exercises=sum(a["status"] == "failed" for a in attempts),
@@ -400,16 +457,16 @@ def exam(run, holdout, learned, deadline, threads=2):
     if path.exists():
         plan = read(path)
     else:
-        source_ids = {c["source_url"].rsplit("/", 1)[-1] for c in learned}
         student_memory = {c["id"]: read(run / "studies" / c["id"] / "complete.json")["student"]
                           for c in learned}
-        if any(row.get("source_url", "").rsplit("/", 1)[-1] in source_ids for row in holdout):
+        if any(same_source(row, c) for row in holdout for c in learned):
             raise ValueError("A held-out source was already studied.")
         positions = [i % 2 for i in range(len(holdout))]
         random.Random(280126).shuffle(positions)
         plan = []
         for i, row in enumerate(holdout):
-            relevant = references.retrieve("", "dark humour British sarcasm", row["visual"]+" "+row["dialogue"],
+            relevant = references.retrieve("", "dark humour British sarcasm",
+                                           " ".join(row.get(k, "") for k in ("visual", "dialogue", "audio", "timing")),
                                            rows=learned)
             memory = [dict(id=c["id"], tentative_student_rule=student_memory[c["id"]]["correction"]["rule"][:200],
                            tentative_revision=student_memory[c["id"]]["critique"]["revision"][:200])
@@ -423,7 +480,11 @@ def exam(run, holdout, learned, deadline, threads=2):
             continue # includes any independently saved votes and notes
         if utc() >= deadline or (run / "pause.flag").exists():
             return
-        media = bounded(row, ("visual", "dialogue", "timing"), 450)
+        # Identical observed modalities to both arms, never the worked answer.
+        observed_fields = ("caption", "visual", "dialogue", "timing", "expression", "audio")
+        observed = {k: row.get(k, "Not observed") for k in observed_fields}
+        media = bounded(observed, observed_fields, 300)
+        transfer_media = bounded(observed, tuple(k for k in observed_fields if k != "caption"), 300)
         if not row["lessons"]:
             continue # no claim of assisted generation without a relevant study
         outputs = []
@@ -434,20 +495,34 @@ def exam(run, holdout, learned, deadline, threads=2):
                    + "\nYour previously saved student reasoning (not a verified quality judgement): "
                    + json.dumps(row["student_memory"], ensure_ascii=False)
                    if side == row["brain"] else "")
-            message = ("New held-out visual, supplied as descriptive text: " + media
-                       + "\nInterpret what is unspoken, then produce three distinct short, natural British captions "
-                       "that give these visual actions a new meaning and genuinely different implied punchlines. "
-                       "Do not describe what's visible or explain the joke in a caption. Dark humour where coherent. " + cue)
-            for _ in range(2):
-                if utc() >= deadline or (run / "pause.flag").exists():
-                    return
-                answer = request(folder, f"exam-{i:02}-{side}", message,
-                                 ("interpretation", "caption1", "caption2", "caption3"), row["seed"], threads)
-                if answer is not None:
+            # Keep interpretation of the existing joke separate from creating new captions.
+            # The original caption is available only for interpretation; transfer can use
+            # the visual and audible cues without simply recycling the existing joke.
+            interp_prompt = ("New held-out observation: " + media
+                             + "\nInterpret the existing joke, including any implied meaning or relationship between "
+                             "caption, audio and visual. Do not invent missing details. " + cue)
+            gen_prompt = ("New held-out media, without the original caption: " + transfer_media
+                          + "\nProduce three distinct short, natural British captions giving the actions "
+                          "a new meaning and genuinely different punchlines. Do not describe what's visible "
+                          "or explain the joke. Dark humour where coherent. " + cue)
+            answers = []
+            for phase, msg, fields in (
+                ("interpret", interp_prompt, ("interpretation",)),
+                ("transfer", gen_prompt, ("caption1", "caption2", "caption3")),
+            ):
+                answer = None
+                for _ in range(2):
+                    if utc() >= deadline or (run / "pause.flag").exists():
+                        return
+                    answer = request(folder, f"exam-{i:02}-{side}-{phase}", msg, fields, row["seed"], threads)
+                    if answer is not None:
+                        break
+                if answer is None:
                     break
-            if answer is None:
+                answers.append(answer)
+            if len(answers) != 2:
                 break
-            outputs.append(answer)
+            outputs.append(dict(answers[0], **answers[1]))
         if len(outputs) == 2:
             evidence = []
             for arm in outputs:
@@ -461,7 +536,7 @@ def exam(run, holdout, learned, deadline, threads=2):
                           mechanism=row.get("mechanism")))
             lab.save(dest, dict(experiment=EXPERIMENT, model=MODEL, topic=f"Unseen scene {i}",
                      style="British comedy", media_source=row["evidence"],
-                     media="\n".join((row["visual"], row["dialogue"], row["timing"])),
+                     media="\n".join(f"{k}: {observed[k]}" for k in observed_fields),
                      brain=row["brain"], seed=row["seed"], expected_pairs=len(plan),
                      sets=[[[arm[f"caption{n}"], ""] for n in range(1, 4)] for arm in outputs],
                      votes=[None]*3))
@@ -531,7 +606,7 @@ def _run_course(run, intake_dir, exam_path, hours, threads):
         status = progress(run, cards, errors)
         lab.save(run / "status.json", status)
         print(json.dumps(status, ensure_ascii=False), flush=True)
-        if len(current) >= TEACHING_TARGET and status["completed_tiktok_studies"] >= TEACHING_TARGET and status["completed_legacy_studies"] >= len(legacy_references()):
+        if len(current) >= TEACHING_TARGET and status["completed_observed_studies"] >= TEACHING_TARGET and status["completed_legacy_studies"] >= len(legacy_references()):
             break
         # Only new or incomplete references trigger further inference. No endless
         # prompt repetition: exhausted attempts are never retried automatically.
@@ -568,10 +643,7 @@ def main():
             if not usable:
                 raise ValueError("No fully observed reference available for pilot.")
             holdout = find_exam(a.holdout, require_observed=Path(a.holdout).exists())
-            held_ids = {r["id"] for r in holdout}
-            held_posts = {r.get("source_url", "").rsplit("/", 1)[-1] for r in holdout}
-            usable = [c for c in usable if c["id"] not in held_ids
-                      and c["source_url"].rsplit("/", 1)[-1] not in held_posts]
+            usable = [c for c in usable if not any(same_source(c, row) for row in holdout)]
             if not usable:
                 raise ValueError("All complete references are held out.")
             study_one(a.run, usable[0], utc()+dt.timedelta(minutes=10), a.threads)

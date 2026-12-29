@@ -124,10 +124,11 @@ def test_exam_matched_arms_no_feedback_and_held_out(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="already studied"):
         school.exam(tmp_path, [dict(scene, source_url=reference["source_url"])], [reference], deadline)
     school.exam(tmp_path, [scene], [reference], deadline)
-    a, b = [c["messages"][-1]["content"] for c in calls[-2:]]
+    exam_calls = calls[-4:]
+    a, b = [c["messages"][-1]["content"] for c in exam_calls[::2]]
     assert ("Mechanism notes" in a) != ("Mechanism notes" in b)
-    assert all("An awkward gesture" in p for p in (a,b))
-    assert calls[-2]["options"] == calls[-1]["options"]
+    assert all("An awkward gesture" in c["messages"][-1]["content"] for c in exam_calls)
+    assert all(c["options"] == exam_calls[0]["options"] for c in exam_calls)
     rows = list(lab.comparisons(tmp_path/"exam"))
     assert len(rows) == 1 and rows[0][1]["votes"] == [None]*3
     lib = brain.Library(tmp_path/"library")
@@ -135,7 +136,7 @@ def test_exam_matched_arms_no_feedback_and_held_out(tmp_path, monkeypatch):
     lab.record_vote(path,row,0,"neither",lib,note="Human review example")
     assert not lib.blocked()
     school.exam(tmp_path, [scene], [reference], deadline)
-    assert len(calls) == 7 and school.read(path)["review_notes"][0] == "Human review example"
+    assert len(calls) == 9 and school.read(path)["review_notes"][0] == "Human review example"
 
 
 def test_resume_pause_never_calls_model(tmp_path, monkeypatch):
@@ -241,3 +242,62 @@ def test_course_clock_waits_for_complete_disjoint_corpus(tmp_path, monkeypatch):
     school.snapshot_reference(run / "studies" / prior["id"], prior)
     with pytest.raises(ValueError, match="prior study"):
         school.course_material(run, folder, path)
+
+
+def private_card(**updates):
+    data = card("private", source_url="", creator="Not observed",
+                source_kind="user_recording", source_file="private-upload.mp4",
+                library_file_id="libfile_example012345", approx_window_seconds=[0, 10],
+                media_type="video", complete_media=True)
+    data.update(updates)
+    return data
+
+
+def test_private_recording_provenance_and_holdout(tmp_path):
+    folder = tmp_path / "intake"
+    exam_path = tmp_path / school.EXAM_FILE.name
+    save(folder, card("1"))
+    save(folder, private_card())
+    save(folder, private_card(id="duplicate", approx_window_seconds=[1, 8]))
+    save(folder, private_card(id="separate", approx_window_seconds=[10, 20]))
+    rows, errors = school.intake(folder)
+    assert len(rows) == 3 and len(errors) == 1
+    private = next(r for r in rows if r["source_kind"] == "user_recording")
+    assert private["source_url"] == ""
+    assert private["library_file_id"] == "libfile_example012345"
+    assert school.source_label(private).startswith("Private user recording")
+    with pytest.raises(ValueError, match="unverified post"):
+        school.validate(private_card(source_url="https://www.tiktok.com/@example/video/99"))
+    with pytest.raises(ValueError, match="time range"):
+        school.validate(private_card(approx_window_seconds=[10, 1]))
+    held = private_card(id="held", approx_window_seconds=[15, 18])
+    exam_path.write_text(json.dumps([held]), encoding="utf8")
+    assert len(school.find_exam(exam_path, require_observed=True)) == 1
+    with pytest.raises(ValueError, match="overlaps"):
+        school.course_material(tmp_path/"run", folder, exam_path)
+    results = school.educational_records(folder)
+    assert all(not school.same_source(r, held) for r in results)
+    assert any(r["source_kind"] == "user_recording" and r["rating"] is None for r in results)
+
+
+def test_exam_interpretation_retains_modality_mismatch_without_answer(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(brain, "api", fake_api(calls))
+    reference = school.validate(card())
+    deadline = school.utc() + dt.timedelta(minutes=5)
+    assert school.study_one(tmp_path, reference, deadline)
+    scene = private_card(id="held", caption="TEXT CUE caption says yes",
+                         dialogue="SPOKEN CUE says no", audio="SOUND CUE soft laugh",
+                         visual="An awkward gesture", expression="EXPRESSION CUE grin",
+                         timing="TIMING CUE sudden pause")
+    scene.update(evidence="private recording", payoff="SECRET WORKED ANSWER")
+    school.exam(tmp_path, [scene], [reference], deadline)
+    prompts = [c["messages"][-1]["content"] for c in calls[-4:]]
+    for p in prompts[::2]:
+        assert all(cue in p for cue in ("TEXT CUE", "SPOKEN CUE", "SOUND CUE", "EXPRESSION CUE", "TIMING CUE"))
+        assert "SECRET WORKED ANSWER" not in p
+    for p in prompts[1::2]:
+        assert "TEXT CUE" not in p and "SPOKEN CUE" in p and "SOUND CUE" in p
+        assert "SECRET WORKED ANSWER" not in p
+    assert (("Mechanism notes" in prompts[0]) != ("Mechanism notes" in prompts[2]))
+    assert school.read(tmp_path/"exam"/"pair-01.json")["votes"] == [None]*3
