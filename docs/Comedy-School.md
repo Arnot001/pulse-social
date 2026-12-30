@@ -79,3 +79,23 @@ Votes and written reasons are local and independent of publication marks;
 
 The quantity of examples or passing software tests cannot establish
 improvement in comedy. The actual exam and human review are the evidence.
+
+## Lesson 002 • Mechanism workshops and human marking
+
+Open **Shorts Studio → Comedy Brain → School 002**. The separate Windows dashboard also opens directly from the repository with:
+
+```powershell
+.\.venv\Scripts\python.exe -m shorts.school_two review
+```
+
+Start with **Blind exam**. Each of eight held-out clips has three separately shuffled alternatives. Score each one on payoff (30), visual/audio association (25), originality (20), natural wording (15) and conciseness (10). Blank scores mean unmarked. A zero is a real score. The publication choice is independent and does not post anything. Save before switching views. Reopening a section goes to its first unmarked entry. Each saved revision keeps earlier reasons and scores.
+
+**Results** reveals the method means, changes from standard Qwen, and highest and lowest human-rated captions including ties after all 24 submissions are marked. The optional **Examples** and **Brevity** checks reuse some of those captions. Mark the primary set first. These checks isolate prompt changes on the same scenes and are exploratory.
+
+**Workshop** shows a source, a weakened caption, an earlier Qwen failure, the student's analysis, new exercise, critique and rewrite. The student's interpretation may be wrong. Check all modalities, the withheld connection, the effect of removing one element, whether the three premises differ and whether the rewrite fixes the identified problem. Choose Revise or Approve and record a reason. Approval belongs to the current submission only. An empty technical flag list never awards credit.
+
+The pilot is separate from the earlier course. It compares standard generation, the original retrieval plus tentative student memory and one compact mechanism rule. The text model receives reviewed descriptions of recording segments. It does not hear the original audio. Treat uncertain ASR as uncertain. The caption, source interpretation, identifiers and marking data stay out of the generation request. The study source and the private method keys stay out of the dashboard's blind view. No weights are trained.
+
+The ignored local folder `proof/school-002` contains the prepared briefs, frozen projections, dated attempts, review history and evidence. Use `python -m shorts.school_two status` in the virtual environment. The practice, exam, contexts and brevity actions resume missing work. The optional advance action requires explicit human approval for every current workshop, a remaining prior study ID via `--study-id` and a named mechanism via `--mechanism`. It adds one study at a time. No loop automatically promotes a completed study. Never point the new runner at a previous course folder.
+
+For a new private run, use `school_two.freeze` with pairs of validated records and manually reviewed sensory projections containing only visual, expression, timing, dialogue and audio. Remove caption fragments from descriptions, screen text and transcripts before freezing. Matching checks exclude previously studied or tested sources and overlapping windows. Create study briefs with `school_two.study` using the private source record, mechanism, weakened alternative, negative draft, diagnosis and seed. The pilot initially tested a combined prompt. Its failures are retained. New studies isolate the failed example and rotate practice roles to reduce imitation.

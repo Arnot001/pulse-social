@@ -330,7 +330,7 @@ def prompt_for(stage, card, outputs):
     raise ValueError("Unknown stage")
 
 
-def request(folder, stem, prompt, keys, seed, threads=2):
+def request(folder, stem, prompt, keys, seed, threads=2, *, choices=None):
     """Every attempt is immutable evidence, successful or failed, before acceptance."""
     folder.mkdir(parents=True, exist_ok=True)
     attempts = sorted(folder.glob(stem + "-attempt-*.json"))
@@ -347,6 +347,8 @@ def request(folder, stem, prompt, keys, seed, threads=2):
                 dict(role="user", content=prompt + "\nFields: " + ", ".join(keys))]
     body = dict(model=MODEL, stream=False, think=False, format=brain.fields(*keys),
                 options=options, messages=messages, keep_alive="30s")
+    for key, allowed in (choices or {}).items():
+        body["format"]["properties"][key]["enum"] = list(allowed)
     file = folder / f"{stem}-attempt-{len(attempts)+1:02}.json"
     row = dict(status="started", started=stamp(), model=MODEL, prompt=prompt,
                fields=list(keys), options=options, messages=messages)
@@ -365,6 +367,8 @@ def request(folder, stem, prompt, keys, seed, threads=2):
         output = json.loads(reply["message"]["content"])
         if not all(isinstance(output.get(k), str) and output[k].strip() for k in keys):
             raise ValueError("Incomplete model fields.")
+        if any(output[k] not in allowed for k, allowed in (choices or {}).items()):
+            raise ValueError("Response outside the requested choices.")
         row.update(status="complete", output={k: output[k] for k in keys})
     except (ValueError, OSError, KeyError, TypeError) as exc:
         row["error"] = str(exc)

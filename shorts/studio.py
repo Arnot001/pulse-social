@@ -393,6 +393,7 @@ class Studio(tk.Toplevel):
         actions.pack(fill="x")
         button(actions, "Established references (study only)", self.show_educational_references).pack(side="left")
         button(actions, "Study lesson", self.analyse_lesson).pack(side="right")
+        button(actions, "School 002", self.school_review, True).pack(side="left", padx=4)
         self.saved.bind(
             "<<ComboboxSelected>>",
             lambda e: self.open_record(self.records[self.saved.current()]),
@@ -825,6 +826,10 @@ class Studio(tk.Toplevel):
     def show_caption_lesson(self):
         from .visual_captions import LESSON
         messagebox.showinfo("Comedy Brain | Educational material", LESSON, parent=self)
+
+    def school_review(self):
+        from .school_review import Review
+        return Review(self)
 
     def show_associations(self):
         ideas = self.last_associations["associations"]
