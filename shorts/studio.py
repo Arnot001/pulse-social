@@ -141,6 +141,13 @@ class Studio(tk.Toplevel):
             self.fields[key].trace_add("write", self.schedule_preview)
         self.writing_tools()
         self.media_tools()
+        from .full_ui import Generator
+
+        self.manual_bar = bar
+        self.full_page = self.page("  Full Meme Generator  ")
+        self.generator = Generator(self, self.full_page)
+        self.tabs.insert(0, self.full_page)
+        self.tabs.select(self.full_page)
 
     def page(self, name):
         frame = tk.Frame(self.tabs, bg=BG, padx=12, pady=10)
@@ -289,7 +296,7 @@ class Studio(tk.Toplevel):
             self.status.set("Export a video first.")
 
     def close(self):
-        if "export" in self.tasks:
+        if "export" in self.tasks or "production" in self.tasks:
             return self.status.set("Wait for the current task to finish.")
         if messagebox.askyesno(
             "Close Studio", "Close without saving further changes?", parent=self
@@ -529,6 +536,13 @@ class Studio(tk.Toplevel):
     def switch_view(self, event=None):
         self.preview_box.pack_forget()
         self.reference.pack_forget()
+        if hasattr(self, "full_page"):
+            if self.tabs.select() == str(self.full_page):
+                self.manual_bar.pack_forget()
+                self.status.set("Generate a local draft or choose one from this channel.")
+                return
+            if not self.manual_bar.winfo_manager():
+                self.manual_bar.pack(fill="x", padx=18, pady=12, before=self.tabs)
         box = (
             self.reference
             if self.tabs.select() == str(self.brain_page)
