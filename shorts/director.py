@@ -209,6 +209,25 @@ def plan(options, home, folder, seed, *, cancel=None):
         raise ValueError("Shorten the instruction to 350 characters.")
     library = shortlist(home, brief, options["mode"])
     choices = {k: x["kind"] + " • " + x["label"][:95] for k, x in library.items()}
+    online = options.get("pixabay") or options.get("pexels")
+    proposals = {}
+    if online:
+        from .stock_media import suggestions, recent
+
+        proposals = suggestions(home, options)
+        used = recent(home)
+        library = {k: v for k, v in library.items() if v.get("ref") not in used}
+        library = {k: v for k, v in library.items() if words(brief) & words(v["label"])}
+        choices = {k: choices[k] for k in library}
+        for ref, shot in proposals.items():
+            choices[ref] = shot["kind"] + " available now • " + shot["label"]
+        for kind in ("photo", "video"):
+            if options["mode"] in ("auto", kind) and not any(
+                x["kind"] == kind for x in proposals.values()
+            ):
+                choices["stock_" + kind] = (
+                    "Find a new " + kind + " matching the concept using search terms"
+                )
     quality = channel == CHANNELS[0]
     guide = ""
     if options["brain"]:
@@ -236,9 +255,17 @@ def plan(options, home, folder, seed, *, cancel=None):
         )
         + f" Duration {seconds} seconds.\nMain subject or instruction: "
         + target
-        + "\nChoose an existing clip or still by ID. Use a visual metaphor only where it fits. "
-        "If a specific required visual is absent choose missing. Never assume extra objects in a shot. "
-        "Use none for second unless a second shot is essential. "
+        + (
+            "\nChoose an available ID exactly. Base the joke on that shot. Only use objects in its description. Search must be one to three concrete English stock keywords naming the subject, no jokes, no brands. Use the exact subject keyword for a single noun brief. For single-word input use ONLY that exact word as search. Scene must depict a realistically available documentary shot of that subject alone. Put the absurdity in the caption. No staged props or fantasy costumes. Use none for second. "
+            if online
+            else "\nChoose an existing clip or still by ID. Use a visual metaphor only where it fits. "
+        )
+        + (
+            "Never invent an object in an existing shot. "
+            if online
+            else "If a specific required visual is absent choose missing. Never assume extra objects in a shot. "
+        )
+        + "Use none for second unless a second shot is essential. "
         "Available media: "
         + json.dumps(choices, ensure_ascii=False)
         + "\n"
@@ -250,8 +277,8 @@ def plan(options, home, folder, seed, *, cancel=None):
         "Return just the production fields. Subject: " + target
     )
     enums = {
-        "asset": [*choices, "missing"],
-        "second": ["none", *choices],
+        "asset": list(choices) if proposals else [*choices, "missing"],
+        "second": ["none", *library],
         "motion": MOTION,
         "transition": ["cut", "fade"],
         "music": ["sneaky", "absurd", "dramatic"],
@@ -359,7 +386,7 @@ def plan(options, home, folder, seed, *, cancel=None):
                 continue
             warnings = ["Check keyword association"] if off else []
             if (
-                d["asset"] != "missing"
+                d["asset"] in library
                 and brief
                 and not words(brief) & words(library[d["asset"]]["label"])
             ):
@@ -368,7 +395,13 @@ def plan(options, home, folder, seed, *, cancel=None):
                 )
             if d["asset"] == "missing":
                 warnings.append("Missing required visual • " + d["search"])
-            return dict(options=options, direction=d, media=library, warnings=warnings)
+            return dict(
+                options=options,
+                direction=d,
+                media=library,
+                warnings=warnings,
+                proposals=proposals,
+            )
         except (ValueError, TypeError, KeyError) as e:
             prompt += "\nRepair invalid fields: " + str(e)[:80]
     raise ValueError(

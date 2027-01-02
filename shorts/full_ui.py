@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageTk
 from . import production as prod, director as dr, soundtrack, timeline
+from .stock_media import detail_warning
 from .studio import BG, INK, PANEL, PINK, label, button, entry, STYLES
 
 
@@ -123,9 +124,14 @@ class Generator:
             line = row(form)
             for k, title, val in pair:
                 self.flags[k] = check(line, title, val)
+        from . import media_settings
+
+        self.flags["pixabay"] = check(
+            row(form), "Use Pixabay online", bool(media_settings.key())
+        )
         if os.getenv("PEXELS_API_KEY"):
             self.flags["pexels"] = check(
-                row(form), "Allow free Pexels search online", False
+                row(form), "Use Pexels online", bool(media_settings.key())
             )
         button(form, "Generate Full Meme", lambda: self.generate(1), True).pack(
             fill="x", pady=4
@@ -142,6 +148,15 @@ class Generator:
             r, bg=BG, fg=PINK, font=("Segoe UI", 13, "bold"), text="PROJECTS"
         ).pack(side="left", padx=4)
         action(r, "Refresh", self.refresh)
+
+        def changed(enabled):
+            self.flags["pixabay"].set(enabled)
+            if enabled and "pexels" in self.flags:
+                self.flags["pexels"].set(True)
+
+        action(
+            r, "Media settings", lambda: media_settings.settings(self.studio, changed)
+        )
         self.cards = scroll(right)
         self.channel.trace_add("write", lambda *_: self.refresh())
         self.refresh()
@@ -196,6 +211,12 @@ class Generator:
 
         action(row(win), "Save counts", lambda: guard(win, save), True)
 
+    def provider_flags(self):
+        return {
+            k: self.flags[k].get() if k in self.flags else False
+            for k in ("pixabay", "pexels")
+        }
+
     def generate(self, n, opts=None):
         if "production" in self.studio.tasks:
             return self.studio.status.set("Finish or cancel the current job first.")
@@ -214,6 +235,7 @@ class Generator:
                 style=self.style.get(),
                 **flags,
             )
+        opts = dict(opts, **self.provider_flags())
         self.stop = Event()
         q = SimpleQueue()
 
@@ -310,7 +332,25 @@ class Generator:
         label(text, f"Comedy {score}/5    {review.get('decision','Unreviewed')}").pack(
             anchor="w"
         )
-        for msg in p.get("warnings", []) + ([p["error"]] if p.get("error") else []):
+        for scene in p.get("scenes", []):
+            shot = scene["asset"]
+            if shot.get("provider"):
+                credit = label(
+                    text,
+                    shot["provider"]
+                    + " • "
+                    + shot["creator"]
+                    + " • "
+                    + shot["label"][:32],
+                )
+                credit.configure(wraplength=315, justify="left")
+                credit.pack(anchor="w")
+        detail = detail_warning(p)
+        for msg in (
+            ([detail] if detail else [])
+            + p.get("warnings", [])
+            + ([p["error"]] if p.get("error") else [])
+        ):
             tk.Label(
                 text, text=msg, fg="#ffbd80", bg=BG, wraplength=300, justify="left"
             ).pack(anchor="w")
@@ -571,6 +611,8 @@ class Editor:
                 w for w in p["warnings"] if not w.startswith("Missing required")
             ]
         g = self.g
+        if part == "visual":
+            o.update(g.provider_flags())
         g.stop = Event()
         self.win.destroy()
 

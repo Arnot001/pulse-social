@@ -4,7 +4,7 @@ import json
 import random
 import shutil
 import hashlib
-import os
+from .stock_media import find, pexels
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -47,64 +47,10 @@ def options(channel, brief, seconds=8, mode="auto", **others):
             brain=True,
             random=False,
             pexels=False,
+            pixabay=False,
         ),
         **others,
     )
-
-
-def pexels(folder, query, video):
-    import requests
-    from urllib.parse import urlparse
-
-    key = os.getenv("PEXELS_API_KEY")
-    if not key:
-        return None
-    api = "videos/search" if video else "v1/search"
-    result = requests.get(
-        "https://api.pexels.com/" + api,
-        params=dict(query=query, per_page=3, orientation="portrait"),
-        headers={"Authorization": key},
-        timeout=20,
-        allow_redirects=False,
-    )
-    result.raise_for_status()
-    for row in result.json()["videos" if video else "photos"]:
-        if video:
-            files = [
-                x
-                for x in row["video_files"]
-                if x["file_type"] == "video/mp4" and x["width"] and x["width"] <= 1280
-            ]
-            if not files:
-                continue
-            url = max(files, key=lambda x: x["width"])["link"]
-            owner = row["user"]["name"]
-        else:
-            url = row["src"]["large2x"]
-            owner = row["photographer"]
-        info = urlparse(url)
-        if info.scheme != "https" or info.hostname not in {
-            "images.pexels.com",
-            "videos.pexels.com",
-        }:
-            continue
-        with requests.get(url, stream=True, timeout=30, allow_redirects=False) as resp:
-            if resp.status_code != 200:
-                continue
-            dst = folder / ("pexels-" + uuid4().hex + (".mp4" if video else ".jpg"))
-            with dst.open("wb") as f:
-                for block in resp.iter_content(65536):
-                    if f.tell() + len(block) > 60_000_000:
-                        raise ValueError("Stock result too large")
-                    f.write(block)
-        return dict(
-            kind="video" if video else "photo",
-            path=str(dst),
-            label=query,
-            origin=row["url"],
-            rights=f"{owner} • Pexels licence • review people, brands and use https://www.pexels.com/license/",
-        )
-    return None
 
 
 def add_scene(folder, p, item, start=0):
@@ -121,7 +67,7 @@ def add_scene(folder, p, item, start=0):
     )
 
 
-def source_media(folder, p, library):
+def source_media(folder, p, library, home):
     d = p["direction"]
     opts = p["options"]
     p["scenes"] = []
@@ -130,15 +76,14 @@ def source_media(folder, p, library):
         p["warnings"].append(
             "Visual match uncertain • verify selected shot against the brief"
         )
-    if not item and opts.get("pexels"):
-        try:
-            item = pexels(folder, d["search"], opts["mode"] == "video")
-            if item:
-                p["warnings"] = [
-                    "Pexels search candidate • verify the visual, attribution and usage rights"
-                ]
-        except Exception:
-            p["warnings"].append("Pexels unavailable • choose a cleared local file")
+    if not item and (opts.get("pixabay") or opts.get("pexels")):
+        item = find(home, p, pexels, p.get("proposals"))
+        if item:
+            p["warnings"] = [
+                w for w in p["warnings"] if not w.startswith("Missing required")
+            ]
+        elif d["asset"] != "missing":
+            p["warnings"].append("Missing required visual • " + d["search"])
     if item:
         add_scene(folder, p, item)
         if d["second"] in library and d["second"] != d["asset"]:
@@ -226,7 +171,7 @@ def assemble(folder, planned, home, stop=None):
     d = p["direction"]
     if re.search(r"\b20\d\d[-/]", d["publish_time"]):
         d["publish_time"] = "19:00 UK • suggested, check channel analytics"
-    source_media(folder, p, planned["media"])
+    source_media(folder, p, planned["media"], home)
     soundtrack.build(folder, p, home)
     finish(folder, p, stop)
     return p
@@ -345,12 +290,26 @@ def partial(folder, p, home, part):
         return
     library = dr.shortlist(home, opts["brief"], opts["mode"])
     visual = part == "visual"
+    online = opts.get("pixabay") or opts.get("pexels")
+    stock_ids = (
+        ["stock_" + k for k in ("photo", "video") if opts["mode"] in ("auto", k)]
+        if online
+        else []
+    )
     fields = (
         ("asset", "scene", "search", "motion") if visual else ("setup", "punchline")
     )
     schema = brain.fields(*fields)
+    if visual and online:
+        library = {
+            k: v
+            for k, v in library.items()
+            if dr.words(opts["brief"]) & dr.words(v["label"])
+            and v.get("ref")
+            not in {s["asset"].get("ref") for s in p["scenes"] if s["asset"].get("ref")}
+        }
     if visual:
-        schema["properties"]["asset"]["enum"] = [*library, "missing"]
+        schema["properties"]["asset"]["enum"] = [*stock_ids, *library, "missing"]
         schema["properties"]["motion"]["enum"] = list(dr.MOTION)
     prompt = (
         "New visual plan for this joke. Choose one matching ID or missing. "
@@ -358,6 +317,12 @@ def partial(folder, p, home, part):
         if visual
         else "Write an alternative short setup and optional punchline on this exact subject, under 10 words each. Keep the shot."
     )
+    if visual and online:
+        prompt += (
+            " Use "
+            + ", ".join(stock_ids)
+            + " for a fresh stock shot. Search with one or two literal subject words."
+        )
     prompt += json.dumps(
         [
             opts["channel"],
@@ -392,11 +357,15 @@ def partial(folder, p, home, part):
             if not all(isinstance(data[k], str) for k in fields):
                 continue
             if visual:
-                if data["asset"] not in library:
+                if data["asset"] not in library and not online:
                     raise LookupError("No matching alternative. Choose a local visual.")
                 d.update({k: data[k] for k in fields})
                 d["second"] = "none"
-                source_media(folder, p, library)
+                source_media(folder, p, library, home)
+                if not p["scenes"]:
+                    raise LookupError(
+                        "No matching replacement. Saved project unchanged."
+                    )
             elif data["setup"].strip():
                 d.update({k: data[k] for k in fields})
             else:
